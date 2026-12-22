@@ -1,5 +1,9 @@
 CREATE SCHEMA IF NOT EXISTS flash;
 SET search_path TO flash;
+CREATE TABLE IF NOT EXISTS store_locations (
+ store_id text PRIMARY KEY, lat double precision NOT NULL CHECK(lat BETWEEN -90 AND 90),
+ lon double precision NOT NULL CHECK(lon BETWEEN -180 AND 180)
+);
 CREATE TABLE IF NOT EXISTS stock (
  store_id text, product_id text, on_hand integer NOT NULL, reserved integer NOT NULL DEFAULT 0,
  version bigint NOT NULL DEFAULT 1, PRIMARY KEY(store_id,product_id),
@@ -12,6 +16,7 @@ CREATE TABLE IF NOT EXISTS holds (
  UNIQUE(buyer,request_key), FOREIGN KEY(store_id,product_id) REFERENCES stock
 );
 CREATE INDEX IF NOT EXISTS due_holds ON holds(expires) WHERE state IN ('ACTIVE','CHECKOUT');
+ALTER TABLE holds ADD COLUMN IF NOT EXISTS destination text;
 CREATE INDEX IF NOT EXISTS live_holds ON holds(store_id,product_id) WHERE state IN ('ACTIVE','CHECKOUT');
 CREATE TABLE IF NOT EXISTS orders (
  id uuid PRIMARY KEY, buyer uuid NOT NULL, status text NOT NULL DEFAULT 'PAYMENT_PENDING',

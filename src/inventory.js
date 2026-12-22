@@ -40,6 +40,16 @@ function validQty(q, min = 1, max = 50) {
 function pair(req) {
   return [identifier(req.body?.store_id), identifier(req.body?.product_id)];
 }
+function coordinates({ lat, lon }) {
+  if (
+    !Number.isFinite(lat) ||
+    Math.abs(lat) > 90 ||
+    !Number.isFinite(lon) ||
+    Math.abs(lon) > 180
+  )
+    throw error(400, "Invalid coordinates");
+  return [lat, lon];
+}
 
 // Tickets keep their position across 429 retries. Abandoned tickets and leases expire independently.
 const gate = `
@@ -75,6 +85,13 @@ export function inventory() {
  ON CONFLICT(store_id,product_id) DO UPDATE SET on_hand=$3,reserved=0,version=stock.version+1 RETURNING *`,
         [s, p, stock],
       );
+      if ("lat" in req.body || "lon" in req.body) {
+        await c.query(
+          `INSERT INTO store_locations VALUES($1,$2,$3) ON CONFLICT(store_id)
+          DO UPDATE SET lat=$2,lon=$3`,
+          [s, ...coordinates(req.body)],
+        );
+      }
       const old = await c.query(
         "UPDATE holds SET state='RELEASED' WHERE store_id=$1 AND product_id=$2 AND state IN ('CHECKOUT','ACTIVE') RETURNING id,cid",
         [s, p],
@@ -100,11 +117,16 @@ export function inventory() {
       }),
     });
   });
-  app.post("/api/cart/reserve", async (req, res) => {
+  app.post("/api/cart/reserve", reserve);
+  app.post("/api/cart/reserve-nearest", reserve);
+  async function reserve(req, res) {
     const buyer = identity(req),
-      [s, p] = pair(req),
+      nearest = req.path.toLowerCase().replace(/\/$/, "").endsWith("-nearest"),
+      destination = nearest ? coordinates(req.body || {}) : null,
+      p = identifier(req.body?.product_id),
       qty = req.body.qty,
       requestKey = key(req, false);
+    let s = nearest ? null : identifier(req.body?.store_id);
     if (!validQty(qty)) throw error(400, "Invalid quantity");
     const id = randomUUID(),
       suffix = product(s, p),
@@ -134,13 +156,29 @@ export function inventory() {
           );
           if (prior) {
             if (
-              prior.store_id !== s ||
+              prior.destination !==
+                (nearest ? JSON.stringify(destination) : null) ||
+              (!nearest && prior.store_id !== s) ||
               prior.product_id !== p ||
               prior.qty !== qty
             )
               throw error(409, "Key reused with different cart");
+            s = prior.store_id;
             return prior.id;
           }
+        }
+        if (nearest) {
+          // Great circle distance is monotone in the central angle. Lock only the winning row.
+          const candidate = await c.query(
+            `SELECT st.store_id FROM stock st JOIN store_locations l USING(store_id)
+            WHERE st.product_id=$1 AND st.on_hand-st.reserved >= $2
+            ORDER BY sin(radians(l.lat))*sin(radians($3::float8))+
+              cos(radians(l.lat))*cos(radians($3::float8))*cos(radians(l.lon-$4::float8)) DESC, st.store_id
+            LIMIT 1 FOR UPDATE OF st`,
+            [p, qty, ...destination],
+          );
+          s = candidate.rows[0]?.store_id;
+          if (!s) throw error(409, "Sold out");
         }
         const {
           rows: [stock],
@@ -151,9 +189,19 @@ export function inventory() {
         );
         if (!stock) throw error(409, "Sold out");
         await c.query(
-          `INSERT INTO holds(id,buyer,store_id,product_id,qty,state,expires,cid,request_key)
- VALUES($1,$2,$3,$4,$5,'ACTIVE',clock_timestamp()+$6*interval '1 second',$7,$8)`,
-          [id, buyer, s, p, qty, ttl, req.cid, requestKey],
+          `INSERT INTO holds(id,buyer,store_id,product_id,qty,state,expires,cid,request_key,destination)
+ VALUES($1,$2,$3,$4,$5,'ACTIVE',clock_timestamp()+$6*interval '1 second',$7,$8,$9)`,
+          [
+            id,
+            buyer,
+            s,
+            p,
+            qty,
+            ttl,
+            req.cid,
+            requestKey,
+            nearest ? JSON.stringify(destination) : null,
+          ],
         );
         await snapshot(c, "InventoryReserved", stock, req.cid, {
           reservation_id: id,
@@ -161,11 +209,11 @@ export function inventory() {
         });
         return id;
       });
-      res.json({ reservation_id });
+      res.json(nearest ? { reservation_id, store_id: s } : { reservation_id });
     } finally {
       redis.zRem(leases, id).catch(() => {});
     }
-  });
+  }
   app.post("/internal/hold", async (req, res) => {
     if (!same(req.get("X-Internal-Token"), env.INTERNAL_TOKEN))
       throw error(401, "Unauthorized");

@@ -42,6 +42,7 @@ function gateway() {
   app.get("/api/stores/:storeId/restock", forward(env.CATALOG_URL));
   app.post("/api/eval/setup", forward(env.INVENTORY_URL));
   app.post("/api/cart/reserve", forward(env.INVENTORY_URL));
+  app.post("/api/cart/reserve-nearest", forward(env.INVENTORY_URL));
   app.post("/api/checkout", forward(env.CHECKOUT_URL));
   app.post("/api/payments/webhook", forward(env.CHECKOUT_URL));
   app.get("/api/orders/:id", forward(env.CHECKOUT_URL));

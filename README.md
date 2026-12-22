@@ -35,6 +35,12 @@ Invoke-RestMethod "$base/stores/s1/restock"
 
 The mock provider waits about two seconds and declines 5% by default. Poll again if the status is PAYMENT_PENDING. To reproduce a decline or success set PAYMENT_FAILURE_RATE to 1 or 0 in .env and run `docker compose up -d provider`. A retry uses the same key and request body. Reusing a key with a different reservation returns 409. A reservation also supports an optional Idempotency-Key.
 
+### Choose the closest store
+
+The festival seed uses a synthetic grid of coordinates. For custom stores include numeric `lat` and `lon` together when seeding. Send a bearer token and `{"lat":28.501,"lon":77,"product_id":"hot-1","qty":1}` to `POST /api/cart/reserve-nearest`. Inventory selects the closest located store with sufficient stock using great-circle distance. The response includes store_id and reservation_id. Checkout uses the same contract as a fixed-store order. This model uses straight-line distance and does not predict road travel time.
+
+For Kubernetes deployment see the [Helm chart](deploy/README.md).
+
 ### Evaluation settings
 
 Compose binds the API and dashboard to loopback. EVAL_ENABLED=true permits unauthenticated test resets for one SKU and issues bearer tokens valid for 24 hours. A reset cancels outstanding holds on that pair. Each load run generates a new store. The evaluation webhook secret is `REMOVED`. Send JSON `{"order_id":"…","status":"succeeded"}` or `failed` with `X-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, t + "." + raw body)>`. The timestamp tolerance is five minutes. The test defaults in .env.example are public. For a separate non-evaluation environment disable setup and replace the shared secrets and database credentials before exposing services.
