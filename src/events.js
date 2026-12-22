@@ -11,18 +11,18 @@ export function relay() {
         } = await c.query("SELECT pg_try_advisory_xact_lock(51760) AS leader");
         if (!leader) return false;
         const { rows } = await c.query(
-          "SELECT seq,body FROM outbox WHERE published_at IS NULL ORDER BY seq LIMIT 256",
+          "SELECT seq, body::text AS payload, body->>'type' AS type FROM outbox WHERE published_at IS NULL ORDER BY seq LIMIT 512",
         );
         if (!rows.length) return false;
         const batch = redis.multi();
-        for (const { body } of rows)
-          batch.xAdd(stream, "*", { payload: JSON.stringify(body) });
+        for (const { payload, type } of rows)
+          batch.xAdd(stream, "*", { payload, type });
         await batch.exec();
         await c.query(
           "UPDATE outbox SET published_at=now() WHERE seq=ANY($1::bigint[])",
           [rows.map((x) => x.seq)],
         );
-        return rows.length === 256;
+        return rows.length === 512;
       }),
     35,
   );
@@ -58,7 +58,7 @@ export function consume(group, types, handle, after, bulk) {
       group,
       name,
       { key: stream, id: ">" },
-      { COUNT: 128 },
+      { COUNT: 256 },
     );
     return batch?.[0].messages || [];
   }
@@ -73,6 +73,15 @@ export function consume(group, types, handle, after, bulk) {
         throw e;
       }
       if (!messages.length) return false;
+      const received = messages.length;
+      const ignored = [];
+      messages = messages.filter(({ id, message }) => {
+        if (!message.type || types.includes(message.type)) return true;
+        ignored.push(id);
+        return false;
+      });
+      if (ignored.length) await redis.xAck(stream, group, ignored);
+      if (!messages.length) return received >= 256;
       if (bulk && messages.length > 1) {
         const start = performance.now();
         try {
@@ -91,7 +100,7 @@ export function consume(group, types, handle, after, bulk) {
             messages.map((m) => m.id),
           );
           observe(group + "_batch", 200, (performance.now() - start) / 1000);
-          return messages.length >= 128;
+          return received >= 256;
         } catch (e) {
           // Isolate malformed entries through the normal per-message retry path.
           log("batch_fallback", { group, message: e.message });
@@ -143,7 +152,7 @@ export function consume(group, types, handle, after, bulk) {
         }
       }
       if (ack.length) await redis.xAck(stream, group, ack);
-      return messages.length >= 128;
+      return received >= 256;
     },
     45,
   );

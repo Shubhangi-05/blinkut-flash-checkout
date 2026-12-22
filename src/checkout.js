@@ -2,7 +2,6 @@ import {
   app,
   env,
   error,
-  emit,
   tx,
   pool,
   identity,
@@ -10,7 +9,6 @@ import {
   uuid,
   hmac,
   same,
-  log,
 } from "./common.js";
 import { consume } from "./events.js";
 
@@ -29,26 +27,83 @@ async function hold(id, buyer, action, cid) {
   if (!response.ok) throw error(response.status, data.error);
   return data;
 }
-async function finish(c, o, confirmed, reason) {
-  if (o.status !== "PAYMENT_PENDING") return o.status;
-  const status = confirmed ? "CONFIRMED" : "FAILED";
-  await c.query("UPDATE orders SET status=$2,reason=$3 WHERE id=$1", [
-    o.id,
-    status,
-    reason,
-  ]);
-  await emit(
-    c,
-    confirmed ? "OrderConfirmed" : "OrderFailed",
-    o.id,
-    { order_id: o.id, buyer: o.buyer, reason },
-    o.cid,
-  );
-  return status;
-}
-async function get(c, id) {
-  return (await c.query("SELECT * FROM orders WHERE id=$1 FOR UPDATE", [id]))
-    .rows[0];
+// Bind the buyer's key first. The same transaction-scoped reservation lock
+// protects the event consumer from seeing an uncommitted checkout as missing.
+const bindCheckout = `
+  WITH binding AS (
+    INSERT INTO checkout_keys (buyer, key, order_id) VALUES ($1, $2, $3)
+    ON CONFLICT (buyer, key) DO UPDATE SET order_id = excluded.order_id
+      WHERE checkout_keys.order_id = excluded.order_id
+    RETURNING order_id
+  ), guarded AS MATERIALIZED (
+    SELECT order_id, pg_advisory_xact_lock(hashtextextended(order_id::text, 3))
+    FROM binding
+  )
+  SELECT o.buyer, o.status FROM guarded g LEFT JOIN orders o ON o.id = g.order_id`;
+
+// The first statement's snapshot can predate a concurrent checkout that won
+// the lock. Use a fresh snapshot here and emit only for a newly inserted order.
+const createOrder = `
+  WITH created AS (
+    INSERT INTO orders (id, buyer, cid)
+    SELECT $1::uuid, $2::uuid, $3::text WHERE $4::boolean
+    ON CONFLICT (id) DO NOTHING
+    RETURNING id, status, cid
+  ), requested AS (
+    INSERT INTO outbox (body)
+    SELECT jsonb_build_object(
+      'event_id', gen_random_uuid(), 'type', 'PaymentRequested',
+      'aggregate_key', id::text, 'correlation_id', cid, 'occurred_at', clock_timestamp(),
+      'data', jsonb_build_object('order_id', id, 'amount', $5::integer)
+    ) FROM created
+  )
+  SELECT id, status FROM created
+  UNION ALL
+  SELECT id, status FROM orders WHERE id = $1 AND buyer = $2`;
+
+// Inventory serializes confirm/release and always returns its terminal state.
+// A webhook and the reconciliation consumer can race here. Only the winner
+// updates PAYMENT_PENDING, and only a new refund request emits a refund event.
+const settleOrder = `
+  WITH locked AS MATERIALIZED (
+    SELECT id, buyer, cid, status FROM orders WHERE id = $1 FOR UPDATE
+  ), changed AS (
+    UPDATE orders o SET status = $2, reason = $3
+    FROM locked l WHERE o.id = l.id AND l.status = 'PAYMENT_PENDING'
+    RETURNING o.id, o.buyer, o.cid, o.status, o.reason
+  ), outcome AS (
+    SELECT id, cid, status FROM changed
+    UNION ALL
+    SELECT id, cid, status FROM locked WHERE status <> 'PAYMENT_PENDING'
+  ), refunds AS (
+    INSERT INTO refund_requests (order_id)
+    SELECT id FROM outcome WHERE $4::boolean AND status = 'FAILED'
+    ON CONFLICT DO NOTHING RETURNING order_id
+  ), events AS (
+    SELECT 1 AS step, id, cid,
+      CASE WHEN status = 'CONFIRMED' THEN 'OrderConfirmed' ELSE 'OrderFailed' END AS kind,
+      jsonb_build_object('order_id', id, 'buyer', buyer, 'reason', reason) AS data
+    FROM changed
+    UNION ALL
+    SELECT 2, id, cid, 'RefundRequested', jsonb_build_object('order_id', id)
+    FROM outcome JOIN refunds ON order_id = id
+  ), published AS (
+    INSERT INTO outbox (body)
+    SELECT jsonb_build_object(
+      'event_id', gen_random_uuid(), 'type', kind,
+      'aggregate_key', id::text, 'correlation_id', cid, 'occurred_at', clock_timestamp(),
+      'data', data
+    ) FROM events ORDER BY step
+  )
+  SELECT status FROM outcome`;
+
+async function finish(db, id, confirmed, reason, paid = false) {
+  const { rows } = await db.query({
+    name: "settle-order-v1",
+    text: settleOrder,
+    values: [id, confirmed ? "CONFIRMED" : "FAILED", reason, paid],
+  });
+  return rows[0]?.status;
 }
 
 export function checkout() {
@@ -58,42 +113,33 @@ export function checkout() {
       id = uuid(req.body?.reservation_id);
     res.json(
       await tx(async (c) => {
-        // One checkout per reservation. Key binding and order creation commit together.
-        await c.query(
-          "INSERT INTO checkout_keys VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
-          [buyer, k, id],
-        );
         const {
           rows: [binding],
-        } = await c.query(
-          "SELECT order_id FROM checkout_keys WHERE buyer=$1 AND key=$2",
-          [buyer, k],
-        );
-        if (binding.order_id !== id)
-          throw error(409, "Key bound to another reservation");
-        await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1,3))", [
-          id,
-        ]);
-        const prior = await get(c, id);
-        if (prior) {
-          if (prior.buyer !== buyer) throw error(404, "Reservation not found");
-          return { id, status: prior.status };
+        } = await c.query({
+          name: "bind-checkout-v1",
+          text: bindCheckout,
+          values: [buyer, k, id],
+        });
+        if (!binding) throw error(409, "Key bound to another reservation");
+        if (binding.status) {
+          if (binding.buyer !== buyer)
+            throw error(404, "Reservation not found");
+          return { id, status: binding.status };
         }
         const r = await hold(id, buyer, "claim", req.cid);
-        if (r.state !== "CHECKOUT") throw error(409, "Reservation expired");
-        await c.query("INSERT INTO orders(id,buyer,cid) VALUES($1,$2,$3)", [
-          id,
-          buyer,
-          req.cid,
-        ]);
-        await emit(
-          c,
-          "PaymentRequested",
-          id,
-          { order_id: id, amount: r.qty * 100 },
-          req.cid,
-        );
-        return { id, status: "PAYMENT_PENDING" };
+        const { rows } = await c.query({
+          name: "create-order-v1",
+          text: createOrder,
+          values: [
+            id,
+            buyer,
+            req.cid,
+            r.state === "CHECKOUT",
+            (r.qty ?? 0) * 100,
+          ],
+        });
+        if (!rows.length) throw error(409, "Reservation expired");
+        return rows[0];
       }),
     );
   });
@@ -128,29 +174,28 @@ export function checkout() {
     if (!["succeeded", "success", "paid", "failed"].includes(outcome))
       throw error(400, "Unknown payment status");
     const paid = outcome !== "failed";
-    const status = await tx(async (c) => {
-      const o = await get(c, id);
-      if (!o) throw error(404, "Unknown order");
-      let result = o.status;
-      if (result === "PAYMENT_PENDING") {
-        const r = await hold(id, o.buyer, paid ? "confirm" : "release", o.cid);
-        result = await finish(
-          c,
-          o,
-          r.state === "CONFIRMED",
-          r.reason || (r.state === "CONFIRMED" ? "paid" : "released"),
-        );
-      }
-      if (paid && result === "FAILED") {
-        const inserted = await c.query(
-          "INSERT INTO refund_requests VALUES($1) ON CONFLICT DO NOTHING",
-          [id],
-        );
-        if (inserted.rowCount)
-          await emit(c, "RefundRequested", id, { order_id: id }, o.cid);
-      }
-      return result;
-    });
+    const {
+      rows: [o],
+    } = await pool.query(
+      "SELECT buyer, cid, status FROM orders WHERE id = $1",
+      [id],
+    );
+    if (!o) throw error(404, "Unknown order");
+    let status = o.status;
+    if (status === "PAYMENT_PENDING") {
+      // Release the database client before waiting on the inventory RPC.
+      const r = await hold(id, o.buyer, paid ? "confirm" : "release", o.cid);
+      const confirmed = r.state === "CONFIRMED";
+      status = await finish(
+        pool,
+        id,
+        confirmed,
+        r.reason || (confirmed ? "paid" : "released"),
+        paid,
+      );
+    } else if (paid && status === "FAILED") {
+      status = await finish(pool, id, false, "released", true);
+    }
     res.json({ received: true, status });
   });
   // A committed inventory decision survives losing the HTTP reply.
@@ -162,8 +207,7 @@ export function checkout() {
       await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1,3))", [
         id,
       ]);
-      const o = await get(c, id);
-      if (o) await finish(c, o, e.type === "InventoryConfirmed", e.data.reason);
+      await finish(c, id, e.type === "InventoryConfirmed", e.data.reason);
     },
   );
 }

@@ -60,15 +60,66 @@ if n==1 then redis.call('PEXPIRE',KEYS[1],1000) end
 if n>20 then return -1 end
 redis.call('ZREMRANGEBYSCORE',KEYS[2],'-inf',now-5000)
 redis.call('ZREMRANGEBYSCORE',KEYS[3],'-inf',now-8000)
-if redis.call('ZCARD',KEYS[2])>=1000 and not redis.call('ZSCORE',KEYS[2],ARGV[1]) then return -2 end
-redis.call('ZADD',KEYS[2],'NX',now,ARGV[1])
-redis.call('EXPIRE',KEYS[2],6)
-local rank=redis.call('ZRANK',KEYS[2],ARGV[1])
-if rank+redis.call('ZCARD',KEYS[3]) >= tonumber(ARGV[3]) then return rank+1 end
-redis.call('ZREM',KEYS[2],ARGV[1])
+local waiting=redis.call('ZCARD',KEYS[2])
+local capacity=tonumber(ARGV[3])-redis.call('ZCARD',KEYS[3])
+if waiting>0 or capacity<=0 then
+  if waiting>=1000 and not redis.call('ZSCORE',KEYS[2],ARGV[1]) then return -2 end
+  redis.call('ZADD',KEYS[2],'NX',now,ARGV[1])
+  redis.call('EXPIRE',KEYS[2],6)
+  local rank=redis.call('ZRANK',KEYS[2],ARGV[1])
+  if rank>=capacity then return rank+1 end
+  redis.call('ZREM',KEYS[2],ARGV[1])
+end
 redis.call('ZADD',KEYS[3],now,ARGV[2])
 redis.call('EXPIRE',KEYS[3],9)
 return 0`;
+
+// One in-flight statement per SKU per process. Replicas synchronize on the
+// PostgreSQL stock row. Never acknowledge an item before the batch commits.
+const queues = new Map();
+function enqueue(store, productId, suffix, item) {
+  return new Promise((resolve, reject) => {
+    let queue = queues.get(suffix);
+    if (!queue) {
+      queue = [];
+      queues.set(suffix, queue);
+      setImmediate(drain, store, productId, suffix, queue);
+    }
+    queue.push({ item, resolve, reject });
+  });
+}
+async function drain(store, productId, suffix, queue) {
+  while (queue.length) {
+    const batch = queue.splice(0, 128);
+    const items = batch.map((entry) => entry.item);
+    try {
+      const { rows } = await pool.query({
+        name: "reserve-batch-v1",
+        text: "SELECT * FROM reserve_batch($1,$2,$3,$4,$5)",
+        values: [store, productId, suffix, ttl, JSON.stringify(items)],
+      });
+      const results = new Map(rows.map((row) => [row.attempt, row]));
+      for (const { item, resolve, reject } of batch) {
+        const result = results.get(item.id);
+        if (!result) reject(error(500, "Missing reservation result"));
+        else if (result.outcome === 200) resolve(result.reservation_id);
+        else if (result.outcome === 409)
+          reject(error(409, "Key reused with different cart"));
+        else reject(error(409, "Sold out"));
+      }
+    } catch (cause) {
+      for (const { reject } of batch) reject(cause);
+    } finally {
+      redis
+        .zRem(
+          "active:" + suffix,
+          items.map((item) => item.id),
+        )
+        .catch(() => {});
+    }
+  }
+  queues.delete(suffix);
+}
 
 export function inventory() {
   app.post("/api/eval/setup", async (req, res) => {
@@ -92,18 +143,17 @@ export function inventory() {
           [s, ...coordinates(req.body)],
         );
       }
-      const old = await c.query(
-        "UPDATE holds SET state='RELEASED' WHERE store_id=$1 AND product_id=$2 AND state IN ('CHECKOUT','ACTIVE') RETURNING id,cid",
+      await c.query(
+        `WITH cancelled AS (
+          UPDATE holds SET state='RELEASED' WHERE store_id=$1 AND product_id=$2
+            AND state IN ('CHECKOUT','ACTIVE') RETURNING id,cid
+        ) INSERT INTO outbox(body)
+          SELECT jsonb_build_object('event_id',gen_random_uuid(),'type','HoldCancelled',
+            'aggregate_key',id,'occurred_at',clock_timestamp(),'correlation_id',cid,
+            'data',jsonb_build_object('order_id',id,'reason','reseed'))
+          FROM cancelled`,
         [s, p],
       );
-      for (const r of old.rows)
-        await emit(
-          c,
-          "HoldCancelled",
-          r.id,
-          { order_id: r.id, reason: "reseed" },
-          r.cid,
-        );
       await snapshot(c, "StockSeeded", row, req.cid);
     });
     // A reset starts a fresh sale. Discard waiting tickets from the old one.
@@ -119,101 +169,6 @@ export function inventory() {
   });
   app.post("/api/cart/reserve", reserve);
   app.post("/api/cart/reserve-nearest", reserve);
-  async function reserve(req, res) {
-    const buyer = identity(req),
-      nearest = req.path.toLowerCase().replace(/\/$/, "").endsWith("-nearest"),
-      destination = nearest ? coordinates(req.body || {}) : null,
-      p = identifier(req.body?.product_id),
-      qty = req.body.qty,
-      requestKey = key(req, false);
-    let s = nearest ? null : identifier(req.body?.store_id);
-    if (!validQty(qty)) throw error(400, "Invalid quantity");
-    const id = randomUUID(),
-      suffix = product(s, p),
-      leases = "active:" + suffix;
-    const position = await redis
-      .eval(gate, {
-        keys: ["rate:" + buyer, "queue:" + suffix, leases],
-        arguments: [buyer, id, env.SLOTS || "16"],
-      })
-      .catch(() => -3);
-    if (position !== 0) {
-      if (position > 0) res.set("X-Queue-Position", String(position));
-      throw error(429, position === -1 ? "Rate limited" : "Waiting room");
-    }
-    try {
-      const reservation_id = await tx(async (c) => {
-        if (requestKey) {
-          await c.query(
-            "SELECT pg_advisory_xact_lock(hashtextextended($1,2))",
-            [buyer + requestKey],
-          );
-          const {
-            rows: [prior],
-          } = await c.query(
-            "SELECT * FROM holds WHERE buyer=$1 AND request_key=$2",
-            [buyer, requestKey],
-          );
-          if (prior) {
-            if (
-              prior.destination !==
-                (nearest ? JSON.stringify(destination) : null) ||
-              (!nearest && prior.store_id !== s) ||
-              prior.product_id !== p ||
-              prior.qty !== qty
-            )
-              throw error(409, "Key reused with different cart");
-            s = prior.store_id;
-            return prior.id;
-          }
-        }
-        if (nearest) {
-          // Great circle distance is monotone in the central angle. Lock only the winning row.
-          const candidate = await c.query(
-            `SELECT st.store_id FROM stock st JOIN store_locations l USING(store_id)
-            WHERE st.product_id=$1 AND st.on_hand-st.reserved >= $2
-            ORDER BY sin(radians(l.lat))*sin(radians($3::float8))+
-              cos(radians(l.lat))*cos(radians($3::float8))*cos(radians(l.lon-$4::float8)) DESC, st.store_id
-            LIMIT 1 FOR UPDATE OF st`,
-            [p, qty, ...destination],
-          );
-          s = candidate.rows[0]?.store_id;
-          if (!s) throw error(409, "Sold out");
-        }
-        const {
-          rows: [stock],
-        } = await c.query(
-          `UPDATE stock SET reserved=reserved+$3,version=version+1
- WHERE store_id=$1 AND product_id=$2 AND on_hand-reserved >= $3 RETURNING *`,
-          [s, p, qty],
-        );
-        if (!stock) throw error(409, "Sold out");
-        await c.query(
-          `INSERT INTO holds(id,buyer,store_id,product_id,qty,state,expires,cid,request_key,destination)
- VALUES($1,$2,$3,$4,$5,'ACTIVE',clock_timestamp()+$6*interval '1 second',$7,$8,$9)`,
-          [
-            id,
-            buyer,
-            s,
-            p,
-            qty,
-            ttl,
-            req.cid,
-            requestKey,
-            nearest ? JSON.stringify(destination) : null,
-          ],
-        );
-        await snapshot(c, "InventoryReserved", stock, req.cid, {
-          reservation_id: id,
-          qty,
-        });
-        return id;
-      });
-      res.json(nearest ? { reservation_id, store_id: s } : { reservation_id });
-    } finally {
-      redis.zRem(leases, id).catch(() => {});
-    }
-  }
   app.post("/internal/hold", async (req, res) => {
     if (!same(req.get("X-Internal-Token"), env.INTERNAL_TOKEN))
       throw error(401, "Unauthorized");
@@ -222,6 +177,107 @@ export function inventory() {
       throw error(400, "Invalid action");
     res.json(await transition(uuid(id), action, req.cid, uuid(buyer)));
   });
+}
+
+export async function reserve(req, res) {
+  const buyer = identity(req),
+    nearest = req.path.toLowerCase().replace(/\/$/, "").endsWith("-nearest"),
+    destination = nearest ? coordinates(req.body || {}) : null,
+    p = identifier(req.body?.product_id),
+    qty = req.body.qty,
+    requestKey = key(req, false);
+  let s = nearest ? null : identifier(req.body?.store_id);
+  if (!validQty(qty)) throw error(400, "Invalid quantity");
+  const id = randomUUID(),
+    suffix = product(s, p),
+    leases = "active:" + suffix;
+  const position = await redis
+    .eval(gate, {
+      keys: ["rate:" + buyer, "queue:" + suffix, leases],
+      arguments: [buyer, id, env.SLOTS || (nearest ? "16" : "512")],
+    })
+    .catch(() => -3);
+  if (position !== 0) {
+    if (position > 0) res.set("X-Queue-Position", String(position));
+    throw error(429, position === -1 ? "Rate limited" : "Waiting room");
+  }
+  if (!nearest) {
+    const reservation_id = await enqueue(s, p, suffix, {
+      id,
+      buyer,
+      qty,
+      request_key: requestKey,
+      cid: req.cid,
+    });
+    return res.json({ reservation_id });
+  }
+  try {
+    const reservation_id = await tx(async (c) => {
+      if (requestKey) {
+        await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1,2))", [
+          buyer + requestKey,
+        ]);
+        const {
+          rows: [prior],
+        } = await c.query(
+          "SELECT * FROM holds WHERE buyer=$1 AND request_key=$2",
+          [buyer, requestKey],
+        );
+        if (prior) {
+          if (
+            prior.destination !== JSON.stringify(destination) ||
+            prior.product_id !== p ||
+            prior.qty !== qty
+          )
+            throw error(409, "Key reused with different cart");
+          s = prior.store_id;
+          return prior.id;
+        }
+      }
+      // Great circle distance is monotone in the central angle. Lock only the winning row.
+      const candidate = await c.query(
+        `SELECT st.store_id FROM stock st JOIN store_locations l USING(store_id)
+            WHERE st.product_id=$1 AND st.on_hand-st.reserved >= $2
+            ORDER BY sin(radians(l.lat))*sin(radians($3::float8))+
+              cos(radians(l.lat))*cos(radians($3::float8))*cos(radians(l.lon-$4::float8)) DESC, st.store_id
+            LIMIT 1 FOR UPDATE OF st`,
+        [p, qty, ...destination],
+      );
+      s = candidate.rows[0]?.store_id;
+      if (!s) throw error(409, "Sold out");
+      const {
+        rows: [stock],
+      } = await c.query(
+        `UPDATE stock SET reserved=reserved+$3,version=version+1
+ WHERE store_id=$1 AND product_id=$2 AND on_hand-reserved >= $3 RETURNING *`,
+        [s, p, qty],
+      );
+      if (!stock) throw error(409, "Sold out");
+      await c.query(
+        `INSERT INTO holds(id,buyer,store_id,product_id,qty,state,expires,cid,request_key,destination)
+ VALUES($1,$2,$3,$4,$5,'ACTIVE',clock_timestamp()+$6*interval '1 second',$7,$8,$9)`,
+        [
+          id,
+          buyer,
+          s,
+          p,
+          qty,
+          ttl,
+          req.cid,
+          requestKey,
+          JSON.stringify(destination),
+        ],
+      );
+      await snapshot(c, "InventoryReserved", stock, req.cid, {
+        reservation_id: id,
+        qty,
+      });
+      return id;
+    });
+    res.json({ reservation_id, store_id: s });
+  } finally {
+    redis.zRem(leases, id).catch(() => {});
+  }
 }
 
 // Lock stock before holds in every writer, including the setup hook.
@@ -249,7 +305,6 @@ async function transition(id, action, cid, buyer) {
     if (["CONFIRMED", "RELEASED"].includes(r.state))
       return { state: r.state, qty: r.qty };
     if (!r.expired) {
-      if (action === "expire") return;
       if (action === "claim") {
         if (r.state === "ACTIVE")
           await c.query(
@@ -285,14 +340,8 @@ export function expiry() {
   return loop(
     "expire",
     async () => {
-      const { rows } = await pool.query(
-        "SELECT id FROM holds WHERE state IN ('ACTIVE','CHECKOUT') AND expires<=now() ORDER BY expires LIMIT 100",
-      );
-      for (let i = 0; i < rows.length; i += 8)
-        await Promise.all(
-          rows.slice(i, i + 8).map((r) => transition(r.id, "expire")),
-        );
-      return rows.length === 100;
+      const { rows } = await pool.query("SELECT expire_batch() AS released");
+      return Number(rows[0].released) === 256;
     },
     200,
   );

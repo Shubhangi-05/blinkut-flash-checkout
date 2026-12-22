@@ -7,6 +7,7 @@ import { checkout } from "./checkout.js";
 import { relay, notifications } from "./events.js";
 import { provider } from "./provider.js";
 import { ops } from "./ops.js";
+import { agent, edge, receiveBatches } from "./edge.js";
 
 function gateway() {
   app.get("/openapi.json", (_, res) =>
@@ -27,7 +28,7 @@ function gateway() {
         if (req.headers[h]) headers[h] = req.headers[h];
       const upstream = http.request(
         target + req.originalUrl,
-        { method: req.method, headers, timeout: 7500 },
+        { method: req.method, headers, timeout: 7500, agent },
         (response) => {
           res.writeHead(response.statusCode, response.headers);
           response.pipe(res);
@@ -38,10 +39,9 @@ function gateway() {
       req.pipe(upstream);
     };
   }
-  app.get("/api/stores/:storeId/products", forward(env.CATALOG_URL));
+  edge();
   app.get("/api/stores/:storeId/restock", forward(env.CATALOG_URL));
   app.post("/api/eval/setup", forward(env.INVENTORY_URL));
-  app.post("/api/cart/reserve", forward(env.INVENTORY_URL));
   app.post("/api/cart/reserve-nearest", forward(env.INVENTORY_URL));
   app.post("/api/checkout", forward(env.CHECKOUT_URL));
   app.post("/api/payments/webhook", forward(env.CHECKOUT_URL));
@@ -61,4 +61,5 @@ const services = {
   ops,
 };
 services[role]();
+if (role === "inventory") receiveBatches();
 start();

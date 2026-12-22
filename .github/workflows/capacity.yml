@@ -1,0 +1,35 @@
+name: Flash capacity
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['src/**','load/**','test/audit.js','.github/workflows/capacity.yml']
+permissions:
+  contents: read
+jobs:
+  capacity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [hot, writes, mixed]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: docker compose build migrate
+      - run: docker compose up -d --pull missing
+      - name: Wait for inventory
+        run: |
+          for i in {1..60}; do
+            if curl -fsS -H 'Content-Type: application/json' -d '{"store_id":"warmup","product_id":"flash","users":1,"stock":1}' http://localhost:8000/api/eval/setup >/dev/null; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+      - run: node load/run.mjs ${{ matrix.profile }}
+      - if: failure()
+        run: docker compose logs --tail 8 gateway inventory db projector
+      - if: always()
+        run: docker compose down

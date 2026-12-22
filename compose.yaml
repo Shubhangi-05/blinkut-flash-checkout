@@ -47,6 +47,7 @@ services:
     environment:
       <<: *env
       ROLE: gateway
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN:-REMOVED}
       MAX_ACTIVE: 1500
     ports: ["${BIND_IP:-127.0.0.1}:${PORT:-8000}:8000"]
   catalog:
@@ -60,6 +61,7 @@ services:
     environment:
       <<: *env
       ROLE: inventory
+      MAX_ACTIVE: 1024
       AUTH_SECRET: ${AUTH_SECRET:-REMOVED}
       INTERNAL_TOKEN: ${INTERNAL_TOKEN:-REMOVED}
       EVAL_ENABLED: "${EVAL_ENABLED:-true}"

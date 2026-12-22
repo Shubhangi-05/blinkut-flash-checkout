@@ -136,6 +136,25 @@ export function observe(route, status, seconds) {
 }
 export const app = express();
 app.disable("x-powered-by");
+app.disable("etag");
+const sample = Number(env.ACCESS_LOG_SAMPLE ?? 0.01);
+let requestIndex = 0;
+export function access(route, status, cid, ms, reason) {
+  observe(route, status, ms / 1000);
+  if (
+    (status >= 400 && status !== 409) ||
+    sample >= 1 ||
+    (sample > 0 && ++requestIndex % Math.round(1 / sample) === 0)
+  ) {
+    log("http", {
+      route,
+      status,
+      correlation_id: cid,
+      ms: +ms.toFixed(2),
+      reason,
+    });
+  }
+}
 app.get("/health", (_, res) => res.json({ service: role, status: "ok" }));
 app.get("/metrics", async (_, res) =>
   res.type(register.contentType).send(await register.metrics()),
@@ -151,14 +170,7 @@ app.use((req, res, next) => {
     const route = req.route?.path || "other",
       ms = performance.now() - start,
       status = res.statusCode;
-    observe(route, status, ms / 1000);
-    log("http", {
-      route,
-      status,
-      correlation_id: req.cid,
-      ms: +ms.toFixed(2),
-      reason: res.locals.reason,
-    });
+    access(route, status, req.cid, ms, res.locals.reason);
     if (role === "checkout" && redis.isReady) {
       const k = "ops:minute:" + Math.floor(Date.now() / 60000);
       redis
@@ -174,6 +186,11 @@ app.use((req, res, next) => {
     return next(error(429, "Service busy"));
   next();
 });
+if (role === "inventory")
+  app.use(
+    "/internal/reservations",
+    express.json({ limit: "512kb", inflate: false }),
+  );
 if (role !== "gateway")
   app.use(
     express.json({
@@ -193,12 +210,10 @@ export function start() {
     res.locals.reason = status >= 500 ? e.code || "upstream_error" : e.message;
     if (status >= 500)
       log("request_error", { correlation_id: req.cid, message: e.message });
-    res
-      .status(status)
-      .json({
-        error: status >= 500 ? "Service unavailable" : e.message,
-        correlation_id: req.cid,
-      });
+    res.status(status).json({
+      error: status >= 500 ? "Service unavailable" : e.message,
+      correlation_id: req.cid,
+    });
   });
   app.listen(Number(env.PORT || 8000), "0.0.0.0", () => log("ready"));
 }
