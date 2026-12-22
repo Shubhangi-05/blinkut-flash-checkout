@@ -1,0 +1,658 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Blinkut Commerce Core",
+    "version": "1.0.0",
+    "description": "Flash-sale catalog, inventory, checkout saga, and payment contract."
+  },
+  "servers": [
+    {
+      "url": "/"
+    }
+  ],
+  "paths": {
+    "/api/eval/setup": {
+      "post": {
+        "summary": "Seed evaluator inventory and bearer users",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Seed"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Created users",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "users": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/UserToken"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "404": {
+            "description": "Evaluation hook disabled"
+          },
+          "429": {
+            "description": "Retry after the indicated delay",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-Queue-Position": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Present if queued for admission"
+              }
+            }
+          },
+          "503": {
+            "description": "Dependency unavailable"
+          }
+        }
+      }
+    },
+    "/api/stores/{storeId}/products": {
+      "get": {
+        "summary": "Read catalog projection",
+        "parameters": [
+          {
+            "name": "storeId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Products from the cached read model",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Catalog"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "429": {
+            "description": "Retry after the indicated delay",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-Queue-Position": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Present if queued for admission"
+              }
+            }
+          },
+          "503": {
+            "description": "Dependency unavailable"
+          }
+        }
+      }
+    },
+    "/api/cart/reserve": {
+      "post": {
+        "summary": "Reserve inventory with five-minute TTL",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReserveRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Reserved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "reservation_id"
+                  ],
+                  "properties": {
+                    "reservation_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Valid bearer token required"
+          },
+          "409": {
+            "description": "Sold out"
+          },
+          "429": {
+            "description": "Retry after the indicated delay",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-Queue-Position": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Present if queued for admission"
+              }
+            }
+          },
+          "503": {
+            "description": "Dependency unavailable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        ]
+      }
+    },
+    "/api/checkout": {
+      "post": {
+        "summary": "Start idempotent checkout saga",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "reservation_id"
+                ],
+                "properties": {
+                  "reservation_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Order accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Order"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Valid bearer token required"
+          },
+          "404": {
+            "description": "Reservation unavailable to this user"
+          },
+          "409": {
+            "description": "Expired or conflicting idempotency key"
+          },
+          "429": {
+            "description": "Retry after the indicated delay",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-Queue-Position": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Present if queued for admission"
+              }
+            }
+          },
+          "503": {
+            "description": "Dependency unavailable"
+          }
+        }
+      }
+    },
+    "/api/payments/webhook": {
+      "post": {
+        "summary": "Accept signed mock provider callback",
+        "parameters": [
+          {
+            "name": "X-Signature",
+            "in": "header",
+            "required": true,
+            "description": "t=<unix seconds>,v1=<HMAC-SHA256(secret, t + '.' + raw body)>",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "order_id",
+                  "status"
+                ],
+                "properties": {
+                  "order_id": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "enum": [
+                      "succeeded",
+                      "failed",
+                      "success",
+                      "paid"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Callback accepted or already applied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "received",
+                    "status"
+                  ],
+                  "properties": {
+                    "received": {
+                      "const": true
+                    },
+                    "status": {
+                      "enum": [
+                        "PAYMENT_PENDING",
+                        "CONFIRMED",
+                        "FAILED"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Invalid signature or timestamp"
+          },
+          "429": {
+            "description": "Retry after the indicated delay",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-Queue-Position": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Present if queued for admission"
+              }
+            }
+          },
+          "503": {
+            "description": "Dependency unavailable"
+          }
+        }
+      }
+    },
+    "/api/orders/{id}": {
+      "get": {
+        "summary": "Read saga status",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Order",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Order"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Valid bearer token required"
+          },
+          "404": {
+            "description": "Order not found"
+          },
+          "429": {
+            "description": "Retry after the indicated delay",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-Queue-Position": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Present if queued for admission"
+              }
+            }
+          },
+          "503": {
+            "description": "Dependency unavailable"
+          }
+        }
+      }
+    },
+    "/api/stores/{storeId}/restock": {
+      "get": {
+        "summary": "Two hours of projected demand from confirmed sales in the last hour",
+        "parameters": [
+          {
+            "name": "storeId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Replenishment suggestions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "horizon_hours": {
+                      "const": 2
+                    },
+                    "products": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "product_id",
+                          "available",
+                          "sold_last_hour",
+                          "suggested_units"
+                        ],
+                        "properties": {
+                          "product_id": {
+                            "type": "string"
+                          },
+                          "available": {
+                            "type": "integer"
+                          },
+                          "sold_last_hour": {
+                            "type": "integer"
+                          },
+                          "suggested_units": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "429": {
+            "description": "Retry after the indicated delay",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-Queue-Position": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Present if queued for admission"
+              }
+            }
+          },
+          "503": {
+            "description": "Dependency unavailable"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "BearerAuth": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    },
+    "schemas": {
+      "Seed": {
+        "type": "object",
+        "required": [
+          "store_id",
+          "product_id",
+          "stock",
+          "users"
+        ],
+        "properties": {
+          "store_id": {
+            "type": "string"
+          },
+          "product_id": {
+            "type": "string"
+          },
+          "stock": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100000000
+          },
+          "users": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50000
+          }
+        }
+      },
+      "UserToken": {
+        "type": "object",
+        "required": [
+          "id",
+          "token"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "token": {
+            "type": "string"
+          }
+        }
+      },
+      "ReserveRequest": {
+        "type": "object",
+        "required": [
+          "store_id",
+          "product_id",
+          "qty"
+        ],
+        "properties": {
+          "store_id": {
+            "type": "string"
+          },
+          "product_id": {
+            "type": "string"
+          },
+          "qty": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          }
+        }
+      },
+      "Product": {
+        "type": "object",
+        "required": [
+          "product_id",
+          "available",
+          "version"
+        ],
+        "properties": {
+          "product_id": {
+            "type": "string"
+          },
+          "available": {
+            "type": "integer"
+          },
+          "version": {
+            "type": "integer"
+          }
+        }
+      },
+      "Catalog": {
+        "type": "object",
+        "required": [
+          "store_id",
+          "products"
+        ],
+        "properties": {
+          "store_id": {
+            "type": "string"
+          },
+          "products": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Product"
+            }
+          }
+        }
+      },
+      "Order": {
+        "type": "object",
+        "required": [
+          "id",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "enum": [
+              "PAYMENT_PENDING",
+              "CONFIRMED",
+              "FAILED"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      }
+    }
+  }
+}

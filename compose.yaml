@@ -1,0 +1,125 @@
+name: blinkut-flash
+x-env: &env
+  DATABASE_URL: postgres://blinkut:REMOVED@db:5432/blinkut
+  REDIS_URL: redis://broker:6379
+  INVENTORY_URL: http://inventory:8000
+  CHECKOUT_URL: http://checkout:8000
+  CATALOG_URL: http://catalog:8000
+x-service: &service
+  image: blinkut-local:2
+  restart: unless-stopped
+  depends_on:
+    migrate: { condition: service_completed_successfully }
+    broker: { condition: service_healthy }
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      {
+        POSTGRES_USER: blinkut,
+        POSTGRES_DB: blinkut,
+        POSTGRES_PASSWORD: REMOVED,
+      }
+    volumes: [pg:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U blinkut"]
+      interval: 2s
+      timeout: 3s
+      retries: 40
+  broker:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: [streams:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 40
+  migrate:
+    build: .
+    image: blinkut-local:2
+    environment: *env
+    command: ["node", "src/migrate.js"]
+    depends_on:
+      db: { condition: service_healthy }
+  gateway:
+    <<: *service
+    environment:
+      <<: *env
+      ROLE: gateway
+      MAX_ACTIVE: 1500
+    ports: ["${BIND_IP:-127.0.0.1}:${PORT:-8000}:8000"]
+  catalog:
+    <<: *service
+    environment:
+      <<: *env
+      ROLE: catalog
+      POOL_SIZE: 6
+  inventory:
+    <<: *service
+    environment:
+      <<: *env
+      ROLE: inventory
+      AUTH_SECRET: ${AUTH_SECRET:-REMOVED}
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN:-REMOVED}
+      EVAL_ENABLED: "${EVAL_ENABLED:-true}"
+      TTL_SECONDS: "${TTL_SECONDS:-300}"
+      PAYMENT_TIMEOUT: "${PAYMENT_TIMEOUT:-60}"
+      POOL_SIZE: 16
+  checkout:
+    <<: *service
+    environment:
+      <<: *env
+      ROLE: checkout
+      AUTH_SECRET: ${AUTH_SECRET:-REMOVED}
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN:-REMOVED}
+      PAYMENT_SECRET: ${PAYMENT_SECRET:-REMOVED}
+      POOL_SIZE: 5
+  relay:
+    <<: *service
+    environment:
+      <<: *env
+      ROLE: relay
+      POOL_SIZE: 5
+  projector:
+    <<: *service
+    environment:
+      <<: *env
+      ROLE: projector
+      POOL_SIZE: 5
+  provider:
+    <<: *service
+    environment:
+      <<: *env
+      ROLE: provider
+      PAYMENT_SECRET: ${PAYMENT_SECRET:-REMOVED}
+      PAYMENT_FAILURE_RATE: "${PAYMENT_FAILURE_RATE:-0.05}"
+      DELAY_MS: "${DELAY_MS:-2000}"
+  notifications:
+    <<: *service
+    environment:
+      <<: *env
+      ROLE: notifications
+      AUTH_SECRET: ${AUTH_SECRET:-REMOVED}
+      POOL_SIZE: 5
+  expiry:
+    <<: *service
+    environment:
+      <<: *env
+      ROLE: expiry
+      POOL_SIZE: 5
+  ops:
+    <<: *service
+    environment:
+      <<: *env
+      ROLE: ops
+    ports: ["127.0.0.1:8010:8000"]
+  k6:
+    image: grafana/k6:latest
+    profiles: [load]
+    volumes: ["./load:/scripts:ro"]
+    environment: { BASE_URL: "http://gateway:8000" }
+    command: ["run", "/scripts/k6.js"]
+volumes:
+  pg:
+  streams:

@@ -1,0 +1,173 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID, createHmac } from "node:crypto";
+import { setTimeout as wait } from "node:timers/promises";
+const base = process.env.BASE_URL || "http://gateway:8000";
+const store_id = "e2e-" + randomUUID(),
+  product_id = "flash";
+async function api(path, body, token, headers = {}) {
+  const r = await fetch(base + path, {
+    method: body ? "POST" : "GET",
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: "Bearer " + token } : {}),
+      ...headers,
+    },
+    body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(10000),
+  });
+  return {
+    code: r.status,
+    data: await r.json(),
+    retry: r.headers.get("retry-after"),
+  };
+}
+async function seed(stock, users = 2) {
+  const r = await api("/api/eval/setup", {
+    store_id,
+    product_id,
+    stock,
+    users,
+  });
+  assert.equal(r.code, 200, JSON.stringify(r.data));
+  return r.data.users.map((u) => u.token);
+}
+const reserve = (t, k = randomUUID()) =>
+  api("/api/cart/reserve", { store_id, product_id, qty: 1 }, t, {
+    "Idempotency-Key": k,
+  });
+const buy = (t, id, k = "checkout") =>
+  api("/api/checkout", { reservation_id: id }, t, { "Idempotency-Key": k });
+const order = (t, id) => api("/api/orders/" + id, null, t);
+const products = () => api("/api/stores/" + store_id + "/products");
+function hook(order_id, status, age = 0) {
+  const data = { order_id, status },
+    t = Math.floor(Date.now() / 1000) - age;
+  const sig = createHmac(
+    "sha256",
+    process.env.PAYMENT_SECRET || "REMOVED",
+  )
+    .update(t + "." + JSON.stringify(data))
+    .digest("hex");
+  return api("/api/payments/webhook", data, null, {
+    "X-Signature": "t=" + t + ",v1=" + sig,
+  });
+}
+async function eventually(fn) {
+  for (let n = 0; n < 100; n++) {
+    if (await fn()) return;
+    await wait(200);
+  }
+  assert.fail("Timed out waiting for " + fn);
+}
+test("hot SKU oversubscription and ownership", async () => {
+  const tokens = await seed(10, 80);
+  const results = await Promise.all(tokens.map((t) => reserve(t)));
+  assert.equal(
+    results.filter((x) => x.code === 200).length,
+    10,
+    JSON.stringify(results.map((x) => x.code)),
+  );
+  assert.ok(
+    results.every(
+      (x) => [200, 409].includes(x.code) || (x.code === 429 && x.retry),
+    ),
+  );
+  await eventually(
+    async () => (await products()).data.products[0]?.available === 0,
+  );
+});
+test("concurrent retries, signed callbacks, decline compensation and projection", async () => {
+  const [a, b] = await seed(2);
+  const first = await reserve(a, "one"),
+    id = first.data.reservation_id;
+  assert.ok(id);
+  assert.equal((await reserve(a, "one")).data.reservation_id, id);
+  assert.equal((await buy(b, id)).code, 404);
+  const results = await Promise.all(
+    Array.from({ length: 8 }, () => buy(a, id)),
+  );
+  assert.ok(results.every((r) => r.code === 200 && r.data.id === id));
+  assert.equal((await order(b, id)).code, 404);
+  assert.equal((await hook(id, "succeeded", 600)).code, 401);
+  assert.equal((await hook(id, "unknown")).code, 400);
+  const paid = await Promise.all([
+    hook(id, "succeeded"),
+    hook(id, "succeeded"),
+  ]);
+  assert.ok(paid.every((x) => x.data.status === "CONFIRMED"));
+  assert.equal((await hook(id, "failed")).data.status, "CONFIRMED");
+  const other = (await reserve(a)).data.reservation_id;
+  assert.equal((await buy(a, other)).code, 409);
+  assert.equal((await buy(a, other, "new")).code, 200);
+  assert.equal((await hook(other, "failed")).data.status, "FAILED");
+  assert.equal((await hook(other, "succeeded")).data.status, "FAILED");
+  await eventually(
+    async () => (await products()).data.products[0]?.available === 1,
+  );
+  await eventually(
+    async () =>
+      (await api("/api/stores/" + store_id + "/restock")).data.products[0]
+        ?.sold_last_hour === 1,
+  );
+});
+test("automatic payment settles and a mock notification arrives", async () => {
+  const [a] = await seed(1);
+  const id = (await reserve(a)).data.reservation_id;
+  assert.equal((await buy(a, id)).code, 200);
+  await eventually(async () =>
+    ["CONFIRMED", "FAILED"].includes((await order(a, id)).data.status),
+  );
+  assert.equal((await reserve(null)).code, 401);
+  if (process.env.DATABASE_URL) {
+    const { pool } = await import("../src/common.js");
+    try {
+      await eventually(
+        async () =>
+          (
+            await pool.query("SELECT 1 FROM notifications WHERE order_id=$1", [
+              id,
+            ])
+          ).rowCount === 1,
+      );
+    } finally {
+      await pool.end();
+    }
+  }
+});
+test(
+  "expired holds cannot consume fresh stock",
+  { skip: !process.env.DATABASE_URL },
+  async () => {
+    const { default: pg } = await import("pg");
+    const db = new pg.Client({ connectionString: process.env.DATABASE_URL });
+    await db.connect();
+    try {
+      const [a] = await seed(2);
+      const ids = await Promise.all([reserve(a), reserve(a)]);
+      const [id, abandoned] = ids.map((x) => x.data.reservation_id);
+      await buy(a, id);
+      await db.query(
+        "UPDATE flash.holds SET expires=now()-interval '1 second' WHERE id=ANY($1::uuid[])",
+        [[id, abandoned]],
+      );
+      await eventually(
+        async () => (await order(a, id)).data.status === "FAILED",
+      );
+      assert.equal((await hook(id, "succeeded")).data.status, "FAILED");
+      await eventually(
+        async () => (await products()).data.products[0]?.available === 2,
+      );
+      await eventually(
+        async () =>
+          (
+            await db.query("SELECT 1 FROM flash.refunds WHERE order_id=$1", [
+              id,
+            ])
+          ).rowCount === 1,
+      );
+    } finally {
+      await db.end();
+    }
+  },
+);

@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  />
+  <title>Blinkut · Sale operations</title>
+  <style>
+    body {
+      background: #f5f6f2;
+      color: #122d28;
+      max-width: 1050px;
+      margin: auto;
+      padding: 4vw;
+      font: 16px system-ui;
+    }
+    h1 {
+      letter-spacing: -1.6px;
+      font-size: clamp(26px, 4vw, 44px);
+      margin: 12px 0;
+    }
+    section {
+      padding: 22px;
+      border: 1px solid #dce4dd;
+      background: white;
+      border-radius: 14px;
+      margin: 16px 0;
+      overflow: auto;
+    }
+    header,
+    b {
+      color: #207452;
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+    }
+    table {
+      width: 100%;
+      text-align: right;
+      border-collapse: collapse;
+      font-variant-numeric: tabular-nums;
+    }
+    td,
+    th {
+      padding: 10px;
+      border-bottom: 1px solid #e9eeea;
+      white-space: nowrap;
+    }
+    th {
+      color: #51675f;
+      font-size: 13px;
+    }
+    td:first-child,
+    th:first-child {
+      text-align: left;
+    }
+    button,
+    input {
+      padding: 10px;
+      border-radius: 7px;
+      border: 1px solid #ccd9cf;
+      font: inherit;
+    }
+    button {
+      color: white;
+      background: #165440;
+      cursor: pointer;
+    }
+    pre {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    .bad {
+      color: #aa3c1a;
+    }
+    svg {
+      width: 100%;
+      height: 110px;
+      margin-top: 12px;
+    }
+    #queue {
+      float: right;
+    }
+    small {
+      color: #52635b;
+    }
+  </style>
+  <header>BLINKUT &nbsp; / &nbsp; OPERATIONS</header>
+  <h1>Festival checkout</h1>
+  <small id="stamp">Connecting to services…</small>
+  <section>
+    <span id="queue"></span><b>Gateway requests / second</b>
+    <svg viewBox="0 0 900 110" preserveAspectRatio="none">
+      <path d="M0 109H900 M0 55H900 M0 1H900" stroke="#dfe8e1" />
+      <polyline id="trend" fill="none" stroke="#148456" stroke-width="3" />
+    </svg>
+    <table>
+      <thead>
+        <tr>
+          <th>Service</th>
+          <th>State</th>
+          <th>Ops / s</th>
+          <th>5xx</th>
+          <th>429</th>
+          <th>Mean ms</th>
+        </tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <small
+      >Counts cover the last scrape interval. A dash means no sample is
+      available.</small
+    >
+  </section>
+  <section>
+    <h2>Investigate a checkout spike</h2>
+    <label>Local time <input id="at" type="datetime-local" /></label>
+    <button id="ask">Inspect minute</button>
+    <p id="answer"></p>
+    <details>
+      <summary>Metrics and correlated logs</summary>
+      <pre id="evidence"></pre>
+    </details>
+  </section>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    async function refresh() {
+      try {
+        const { queue, history } = await (await fetch("/snapshot")).json();
+        const latest = history.at(-1);
+        if (!latest) return;
+        $("stamp").textContent =
+          "Updated " +
+          new Date(latest.at).toLocaleTimeString() +
+          " · refreshes every 3 seconds";
+        $("queue").textContent =
+          queue.outstanding + " unpublished · " + queue.dead + " dead letters";
+        $("rows").replaceChildren();
+        for (const r of latest.rows) {
+          const tr = $("rows").insertRow();
+          for (const val of [
+            r.service,
+            r.state,
+            r.rate?.toFixed(1),
+            r.errors,
+            r.rejected,
+            r.ms?.toFixed(1),
+          ])
+            tr.insertCell().textContent = val ?? "—";
+          if (r.errors || r.state === "down") tr.className = "bad";
+        }
+        const values = history.map((x) => x.rows[0].rate || 0);
+        $("trend").setAttribute(
+          "points",
+          values
+            .map((n, i) =>
+              [
+                (i * 900) / Math.max(1, values.length - 1),
+                109 - (n * 106) / Math.max(1, ...values),
+              ].join(","),
+            )
+            .join(" "),
+        );
+      } catch {
+        $("stamp").textContent = "Refresh failed · retrying";
+      }
+    }
+    $("at").value = new Date(
+      Date.now() - new Date().getTimezoneOffset() * 60000,
+    )
+      .toISOString()
+      .slice(0, 16);
+    $("ask").onclick = async () => {
+      const d = await (
+        await fetch("/diagnose?at=" + new Date($("at").value).toISOString())
+      ).json();
+      $("answer").textContent = d.summary;
+      $("evidence").textContent = JSON.stringify(d, null, 2);
+    };
+    refresh();
+    setInterval(refresh, 3000);
+  </script>
+</html>

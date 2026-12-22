@@ -1,0 +1,30 @@
+name: Verify flash checkout
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  stack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: docker compose build migrate
+      - run: docker compose up -d --pull missing
+      - name: Wait for services
+        run: |
+          for i in {1..60}; do
+            if curl -fsS http://127.0.0.1:8000/api/stores/ci/products && curl -fsS http://127.0.0.1:8010/snapshot; then exit 0; fi
+            sleep 2
+          done
+          exit 1
+      - run: docker compose exec -T gateway npm test
+      - run: node test/chaos.js
+      - run: docker compose run --rm k6
+      - run: docker compose run --rm -e MODE=checkout -e STOCK=12 -e VUS=8 -e ATTEMPTS=24 k6
+      - if: failure()
+        run: docker compose logs --tail 60
+      - if: always()
+        run: docker compose down
