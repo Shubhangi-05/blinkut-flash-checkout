@@ -1,6 +1,8 @@
 import { pool, tx } from "./common.js";
 import { randomUUID } from "node:crypto";
 const batch = randomUUID();
+pool.options.connectionTimeoutMillis = 60000;
+pool.options.statement_timeout = 90000;
 try {
   const result = await tx(async (c) => {
     await c.query(`INSERT INTO store_locations SELECT 'festival-'||s,

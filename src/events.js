@@ -27,7 +27,7 @@ export function relay() {
     35,
   );
 }
-export function consume(group, types, handle, after) {
+export function consume(group, types, handle, after, bulk) {
   const name = hostname() + "-" + process.pid;
   let ready = false,
     lastClaim = 0,
@@ -73,6 +73,30 @@ export function consume(group, types, handle, after) {
         throw e;
       }
       if (!messages.length) return false;
+      if (bulk && messages.length > 1) {
+        const start = performance.now();
+        try {
+          const events = messages
+            .map(({ message }) => {
+              const event = JSON.parse(message.payload);
+              if (!event?.type || !event.event_id || !event.data)
+                throw Error("Malformed event");
+              return event;
+            })
+            .filter((e) => types.includes(e.type));
+          if (events.length) await bulk(events);
+          await redis.xAck(
+            stream,
+            group,
+            messages.map((m) => m.id),
+          );
+          observe(group + "_batch", 200, (performance.now() - start) / 1000);
+          return messages.length >= 128;
+        } catch (e) {
+          // Isolate malformed entries through the normal per-message retry path.
+          log("batch_fallback", { group, message: e.message });
+        }
+      }
       const ack = [];
       for (const { id, message } of messages) {
         const start = performance.now();

@@ -25,4 +25,8 @@ Each run seeds a distinct store and one SKU with unit quantities. A 429 causes t
 
 ## Other checks
 
+After the local runs, PostgreSQL showed 12 confirmed units, one decline, zero outstanding holds, zero pending orders and zero remaining units for the checkout store. All 50 reservation-only holds subsequently expired and the full 50 units were available again. The k6 counter named declined counts all FAILED responses. The local database confirmed the failure reason for this run.
+
+The separate festival seed inserted 10,000 stock rows and 50,000 units. The original consumer processed just 2,557 rows by the first inspection. This prompted a change to apply batches of up to 128 events per transaction. The deployment workflow now checks both projection totals on a clean database. The small k6 profiles above predate this batching change.
+
 The local Node suite passed five tests including 80 concurrent customers for 10 units, access control, duplicate checkout and payment callbacks, compensation, automatic payment and notification delivery, expiry and nearest-store fallback. The dashboard saw all nine other roles. The MCP probe issued a single invalid checkout, retrieved an increment from zero to one HTTP error for the selected minute and matched the logged correlation ID. The linked CI run also killed the projector, wrote a new seed during the outage, restarted the projector and observed the queued stock in the catalog. The drill exercises a consumer outage. It does not force a crash between a database commit and a stream acknowledgment.

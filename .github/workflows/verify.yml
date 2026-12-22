@@ -25,6 +25,15 @@ jobs:
       - run: node test/chaos.js
       - run: docker compose run --rm k6
       - run: docker compose run --rm -e MODE=checkout -e STOCK=12 -e VUS=8 -e ATTEMPTS=24 k6
+      - name: Verify 500 stores and 50,000 units in a clean deployment
+        run: |
+          docker compose exec -T inventory node src/festival.js
+          for i in {1..60}; do
+            totals=$(docker compose exec -T db psql -U blinkut -Atc "SELECT count(*),sum(available) FROM flash.products WHERE store_id LIKE 'festival-%'")
+            if [ "$totals" = "10000|50000" ]; then echo "$totals after $i polls"; exit 0; fi
+            sleep 1
+          done
+          exit 1
       - if: failure()
         run: docker compose logs --tail 60
       - if: always()
