@@ -21,6 +21,7 @@ jobs:
           done
           exit 1
       - run: docker compose exec -T gateway npm test
+      - run: node test/ops.js
       - run: node test/chaos.js
       - run: docker compose run --rm k6
       - run: docker compose run --rm -e MODE=checkout -e STOCK=12 -e VUS=8 -e ATTEMPTS=24 k6

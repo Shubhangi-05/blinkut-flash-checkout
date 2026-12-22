@@ -82,6 +82,7 @@ PostgreSQL is shared infrastructure. Table ownership is enforced by application 
 
 ```sh
 docker compose exec -T gateway npm test
+node test/ops.js
 node test/chaos.js
 docker compose run --rm k6
 docker compose run --rm -e MODE=checkout -e STOCK=12 -e VUS=8 -e ATTEMPTS=24 k6

@@ -15,9 +15,9 @@ const accepted = new Counter("accepted"),
   latency = new Trend("api_ms", true);
 const auth = { "Content-Type": "application/json" };
 export const options = {
-  vus,
-  iterations: attempts,
-  maxDuration: "120s",
+  scenarios: {
+    flash: { executor: "shared-iterations", vus, iterations: attempts, maxDuration: "120s" },
+  },
   thresholds: {
     unexpected: ["rate==0"],
     accepted: flow ? ["count>0"] : ["count==" + stock],
