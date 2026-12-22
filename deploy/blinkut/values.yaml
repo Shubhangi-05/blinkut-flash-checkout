@@ -1,0 +1,14 @@
+image: blinkut-local:2
+secretName: blinkut-runtime
+evalEnabled: false
+roles:
+  gateway: 1
+  catalog: 1
+  inventory: 1
+  checkout: 1
+  projector: 1
+  provider: 1
+  expiry: 1
+  relay: 1
+  notifications: 1
+  ops: 1

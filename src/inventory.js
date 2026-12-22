@@ -89,6 +89,8 @@ export function inventory() {
         );
       await snapshot(c, "StockSeeded", row, req.cid);
     });
+    // A reset starts a fresh sale. Discard waiting tickets from the old one.
+    await redis.del("queue:" + product(s, p)).catch(() => {});
     const exp = Math.floor(Date.now() / 1000) + 86400;
     res.json({
       users: Array.from({ length: users }, () => {
@@ -110,7 +112,7 @@ export function inventory() {
     const position = await redis
       .eval(gate, {
         keys: ["rate:" + buyer, "queue:" + suffix, leases],
-        arguments: [buyer, id, env.SLOTS || "24"],
+        arguments: [buyer, id, env.SLOTS || "16"],
       })
       .catch(() => -3);
     if (position !== 0) {

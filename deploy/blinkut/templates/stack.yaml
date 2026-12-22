@@ -1,0 +1,56 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: blinkut-migrate
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: migrate
+          image: {{ .Values.image | quote }}
+          command: ["node", "src/migrate.js"]
+          envFrom:
+            - secretRef: {name: {{ .Values.secretName }}}
+{{ range $role, $count := .Values.roles }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $role }}
+spec:
+  replicas: {{ $count }}
+  selector:
+    matchLabels: {app: {{ $role }}}
+  template:
+    metadata:
+      labels: {app: {{ $role }}}
+    spec:
+      containers:
+        - name: {{ $role }}
+          image: {{ $.Values.image | quote }}
+          ports:
+            - containerPort: 8000
+          readinessProbe:
+            httpGet: {path: /health, port: 8000}
+          envFrom:
+            - secretRef: {name: {{ $.Values.secretName }}}
+          env:
+            - {name: ROLE, value: {{ $role | quote }}}
+            - {name: CATALOG_URL, value: "http://catalog:8000"}
+            - {name: CHECKOUT_URL, value: "http://checkout:8000"}
+            - {name: INVENTORY_URL, value: "http://inventory:8000"}
+            - {name: EVAL_ENABLED, value: {{ $.Values.evalEnabled | quote }}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $role }}
+spec:
+  selector: {app: {{ $role }}}
+  ports:
+    - {port: 8000, targetPort: 8000}
+{{ end }}

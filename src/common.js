@@ -10,7 +10,8 @@ export const pool = new pg.Pool({
   connectionString: env.DATABASE_URL,
   options: "-c search_path=flash",
   max: Number(env.POOL_SIZE || 10),
-  connectionTimeoutMillis: 1500,
+  connectionTimeoutMillis: 4000,
+  idleTimeoutMillis: 60000,
   statement_timeout: 5000,
 });
 export const redis = createClient({
