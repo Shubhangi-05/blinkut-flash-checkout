@@ -23,7 +23,8 @@ const settings = Object.entries({
   STOCK: stock,
   RATE: env.RATE || 3100,
   SECONDS: env.DURATION_SECONDS || 15,
-  VUS: env.VUS || 480,
+  VUS: env.VUS || 251,
+  SCHEDULER: env.SCHEDULER || "paced",
   MAX_VUS: env.MAX_VUS || 480,
   USERS: env.USERS || 400,
 }).flatMap(([k, v]) => value(k, v));
