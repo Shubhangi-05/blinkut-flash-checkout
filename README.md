@@ -81,6 +81,8 @@ PostgreSQL is shared infrastructure. Table ownership is enforced by application 
 
 ## Verify
 
+Before committing, run `node scripts/check-credentials.mjs` after staging. It checks the Git index for private environment files, filled template fields and common credential literals. CI runs the same check. Review the staged diff for other sensitive content.
+
 ```sh
 docker compose exec -T checkout npm test
 node test/ops.js

@@ -10,21 +10,21 @@ import {
   hmac,
   same,
 } from "./common.js";
-import { consume } from "./events.js";
+import { consumeBatch } from "./events.js";
+import { postJson } from "./rpc.js";
 
 async function hold(id, buyer, action, cid) {
-  const response = await fetch(env.INVENTORY_URL + "/internal/hold", {
-    method: "POST",
-    signal: AbortSignal.timeout(3500),
-    headers: {
-      "Content-Type": "application/json",
+  const response = await postJson(
+    env.INVENTORY_URL + "/internal/hold",
+    JSON.stringify({ id, buyer, action }),
+    {
       "X-Correlation-ID": cid,
       "X-Internal-Token": env.INTERNAL_TOKEN,
     },
-    body: JSON.stringify({ id, buyer, action }),
-  });
-  const data = await response.json();
-  if (!response.ok) throw error(response.status, data.error);
+    3500,
+  );
+  const data = JSON.parse(response.text);
+  if (response.status !== 200) throw error(response.status, data.error);
   return data;
 }
 // Bind the buyer's key first. The same transaction-scoped reservation lock
@@ -199,15 +199,32 @@ export function checkout() {
     res.json({ received: true, status });
   });
   // A committed inventory decision survives losing the HTTP reply.
-  consume(
+  consumeBatch(
     "orders",
     ["InventoryReleased", "InventoryConfirmed", "HoldCancelled"],
-    async (c, e) => {
-      const id = e.data.reservation_id || e.data.order_id;
-      await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1,3))", [
-        id,
-      ]);
-      await finish(c, id, e.type === "InventoryConfirmed", e.data.reason);
+    async (c, events) => {
+      const ids = events.map((e) => e.data.reservation_id || e.data.order_id);
+      // Wait for checkout creation, then take a fresh snapshot. Most payment
+      // webhooks already settled their order and need no second write.
+      await c.query(
+        `SELECT pg_advisory_xact_lock(k) FROM
+        (SELECT DISTINCT hashtextextended(id,3) AS k FROM unnest($1::text[]) AS id ORDER BY k) keys`,
+        [ids],
+      );
+      const { rows } = await c.query(
+        "SELECT id FROM orders WHERE id=ANY($1::uuid[]) AND status='PAYMENT_PENDING'",
+        [ids],
+      );
+      const pending = new Set(rows.map((r) => r.id));
+      for (const [i, e] of events.entries()) {
+        if (pending.delete(ids[i]))
+          await finish(
+            c,
+            ids[i],
+            e.type === "InventoryConfirmed",
+            e.data.reason,
+          );
+      }
     },
   );
 }

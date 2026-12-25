@@ -157,16 +157,51 @@ export function consume(group, types, handle, after, bulk) {
     45,
   );
 }
+// Keep the inbox and all effects in one commit. A failed batch rolls back
+// before consume retries each entry separately for poison-message isolation.
+export function consumeBatch(group, types, apply) {
+  consume(
+    group,
+    types,
+    (c, e) => apply(c, [e]),
+    null,
+    (events) =>
+      tx(async (c) => {
+        const { rows } = await c.query(
+          `INSERT INTO inbox(consumer,event_id)
+         SELECT $1, id FROM unnest($2::uuid[]) AS id ORDER BY id
+         ON CONFLICT DO NOTHING RETURNING event_id`,
+          [group, events.map((e) => e.event_id)],
+        );
+        const fresh = new Set(rows.map((row) => row.event_id));
+        const pending = events.filter((e) =>
+          fresh.delete(e.event_id.toLowerCase()),
+        );
+        if (pending.length) await apply(c, pending);
+      }),
+  );
+}
 export function notifications() {
-  consume("notifications", ["OrderConfirmed", "OrderFailed"], async (c, e) => {
-    await c.query(
-      "INSERT INTO notifications(order_id,buyer,status,cid) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING",
-      [
-        e.data.order_id,
-        e.data.buyer,
-        e.type === "OrderConfirmed" ? "CONFIRMED" : "FAILED",
-        e.correlation_id,
-      ],
-    );
-  });
+  consumeBatch(
+    "notifications",
+    ["OrderConfirmed", "OrderFailed"],
+    async (c, events) => {
+      await c.query(
+        `INSERT INTO notifications(order_id,buyer,status,cid)
+       SELECT (e->'data'->>'order_id')::uuid, (e->'data'->>'buyer')::uuid,
+              CASE WHEN e->>'type'='OrderConfirmed' THEN 'CONFIRMED' ELSE 'FAILED' END,
+              e->>'correlation_id'
+       FROM jsonb_array_elements($1) e ON CONFLICT DO NOTHING`,
+        [JSON.stringify(events)],
+      );
+      if (events.length > 1)
+        for (const e of events) {
+          log(e.type, {
+            correlation_id: e.correlation_id,
+            order_id: e.data.order_id,
+            reason: e.data.reason,
+          });
+        }
+    },
+  );
 }

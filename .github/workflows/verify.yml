@@ -11,6 +11,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - run: node scripts/check-credentials.mjs
       - run: node scripts/init-env.mjs
       - run: docker compose build migrate
       - run: docker compose up -d --pull missing
