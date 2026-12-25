@@ -92,7 +92,7 @@ let init, body;
 export function warm(data) {
   init = data.tokens;
   body = data.body;
-  sleep((__VU % 120) / 100);
+  sleep((__VU % 400) / 100);
   for (let n = 0; n < 2; n++) {
     const r = http.post(base + "/api/cart/reserve", data.warm, {
       headers: {

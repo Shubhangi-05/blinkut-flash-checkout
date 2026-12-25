@@ -30,6 +30,9 @@ jobs:
           done
           exit 1
       - run: node load/run.mjs ${{ matrix.profile }}
+        env:
+          VUS: 1200
+          MAX_VUS: 1500
       - if: failure()
         run: docker compose logs --tail 8 gateway inventory db projector
       - if: always()

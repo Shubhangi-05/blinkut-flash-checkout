@@ -2,11 +2,11 @@
 
 A Node.js checkout for a flash sale across 500 stores. A customer can reserve stock for five minutes. Checkout starts a payment and returns immediately. The order becomes **CONFIRMED** only after inventory has consumed the hold. Late payment success is compensated with a mock refund.
 
-[API contract](docs/openapi.json) · [Event schema](docs/events.schema.json) · [Load results](docs/results.md) · [Recovery and walkthrough](docs/operations.md)
+[API contract](docs/openapi.json) · [Event schema](docs/events.schema.json) · [3,000 RPS testing](docs/capacity.md) · [Initial baseline](docs/results.md) · [Recovery and walkthrough](docs/operations.md)
 
 ## Run locally
 
-Use Docker Desktop with Linux containers and Compose v2. From the repository root run the following commands.
+Use Node.js 22 or newer and Docker Desktop with Linux containers and Compose v2. Run the initialization command once in a fresh clone. Set PAYMENT_SECRET in your local environment before initialization when using the competition's evaluator. Keep the generated .env private.
 
 ```sh
 node scripts/init-env.mjs
