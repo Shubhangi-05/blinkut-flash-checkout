@@ -11,6 +11,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - run: node scripts/init-env.mjs
       - run: docker compose build migrate
       - run: docker compose up -d --pull missing
       - name: Wait for services
@@ -20,7 +21,7 @@ jobs:
             sleep 2
           done
           exit 1
-      - run: docker compose exec -T gateway npm test
+      - run: docker compose exec -T checkout npm test
       - run: node test/ops.js
       - run: node test/chaos.js
       - run: docker compose run --rm k6

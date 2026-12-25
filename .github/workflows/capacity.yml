@@ -13,12 +13,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        profile: [hot, writes, mixed]
+        profile: [hot, writes, mixed, journey]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
           node-version: 22
+      - run: node scripts/init-env.mjs
       - run: docker compose build migrate
       - run: docker compose up -d --pull missing
       - name: Wait for inventory

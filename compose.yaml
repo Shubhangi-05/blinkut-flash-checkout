@@ -1,6 +1,6 @@
 name: blinkut-flash
 x-env: &env
-  DATABASE_URL: postgres://blinkut:REMOVED@db:5432/blinkut
+  DATABASE_URL: postgres://blinkut:${POSTGRES_PASSWORD:?Run node scripts/init-env.mjs}@db:5432/blinkut
   REDIS_URL: redis://broker:6379
   INVENTORY_URL: http://inventory:8000
   CHECKOUT_URL: http://checkout:8000
@@ -18,7 +18,7 @@ services:
       {
         POSTGRES_USER: blinkut,
         POSTGRES_DB: blinkut,
-        POSTGRES_PASSWORD: REMOVED,
+        POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Run node scripts/init-env.mjs}",
       }
     volumes: [pg:/var/lib/postgresql/data]
     healthcheck:
@@ -47,7 +47,7 @@ services:
     environment:
       <<: *env
       ROLE: gateway
-      INTERNAL_TOKEN: ${INTERNAL_TOKEN:-REMOVED}
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN:?Run node scripts/init-env.mjs}
       MAX_ACTIVE: 1500
     ports: ["${BIND_IP:-127.0.0.1}:${PORT:-8000}:8000"]
   catalog:
@@ -62,8 +62,8 @@ services:
       <<: *env
       ROLE: inventory
       MAX_ACTIVE: 1024
-      AUTH_SECRET: ${AUTH_SECRET:-REMOVED}
-      INTERNAL_TOKEN: ${INTERNAL_TOKEN:-REMOVED}
+      AUTH_SECRET: ${AUTH_SECRET:?Run node scripts/init-env.mjs}
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN:?Run node scripts/init-env.mjs}
       EVAL_ENABLED: "${EVAL_ENABLED:-true}"
       TTL_SECONDS: "${TTL_SECONDS:-300}"
       PAYMENT_TIMEOUT: "${PAYMENT_TIMEOUT:-60}"
@@ -73,10 +73,10 @@ services:
     environment:
       <<: *env
       ROLE: checkout
-      AUTH_SECRET: ${AUTH_SECRET:-REMOVED}
-      INTERNAL_TOKEN: ${INTERNAL_TOKEN:-REMOVED}
-      PAYMENT_SECRET: ${PAYMENT_SECRET:-REMOVED}
-      POOL_SIZE: 5
+      AUTH_SECRET: ${AUTH_SECRET:?Run node scripts/init-env.mjs}
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN:?Run node scripts/init-env.mjs}
+      PAYMENT_SECRET: ${PAYMENT_SECRET:?Run node scripts/init-env.mjs}
+      POOL_SIZE: 16
   relay:
     <<: *service
     environment:
@@ -94,7 +94,7 @@ services:
     environment:
       <<: *env
       ROLE: provider
-      PAYMENT_SECRET: ${PAYMENT_SECRET:-REMOVED}
+      PAYMENT_SECRET: ${PAYMENT_SECRET:?Run node scripts/init-env.mjs}
       PAYMENT_FAILURE_RATE: "${PAYMENT_FAILURE_RATE:-0.05}"
       DELAY_MS: "${DELAY_MS:-2000}"
   notifications:
@@ -102,7 +102,6 @@ services:
     environment:
       <<: *env
       ROLE: notifications
-      AUTH_SECRET: ${AUTH_SECRET:-REMOVED}
       POOL_SIZE: 5
   expiry:
     <<: *service

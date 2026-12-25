@@ -45,7 +45,7 @@ function hook(order_id, status, age = 0) {
     t = Math.floor(Date.now() / 1000) - age;
   const sig = createHmac(
     "sha256",
-    process.env.PAYMENT_SECRET || "REMOVED",
+    process.env.PAYMENT_SECRET,
   )
     .update(t + "." + JSON.stringify(data))
     .digest("hex");

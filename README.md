@@ -9,6 +9,7 @@ A Node.js checkout for a flash sale across 500 stores. A customer can reserve st
 Use Docker Desktop with Linux containers and Compose v2. From the repository root run the following commands.
 
 ```sh
+node scripts/init-env.mjs
 docker compose build migrate
 docker compose up -d
 docker compose ps
@@ -43,7 +44,7 @@ For Kubernetes deployment see the [Helm chart](deploy/README.md).
 
 ### Evaluation settings
 
-Compose binds the API and dashboard to loopback. EVAL_ENABLED=true permits unauthenticated test resets for one SKU and issues bearer tokens valid for 24 hours. A reset cancels outstanding holds on that pair. Each load run generates a new store. The evaluation webhook secret is `REMOVED`. Send JSON `{"order_id":"…","status":"succeeded"}` or `failed` with `X-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, t + "." + raw body)>`. The timestamp tolerance is five minutes. The test defaults in .env.example are public. For a separate non-evaluation environment disable setup and replace the shared secrets and database credentials before exposing services.
+Compose binds the API and dashboard to loopback. EVAL_ENABLED=true permits unauthenticated test resets for one SKU and issues bearer tokens valid for 24 hours. A reset cancels outstanding holds on that pair. Each load run generates a new store. Supply the evaluator-provided PAYMENT_SECRET in the local .env or the hosting secret manager. Send JSON `{"order_id":"…","status":"succeeded"}` or `failed` with `X-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, t + "." + raw body)>`. The timestamp tolerance is five minutes. The template contains empty credential fields. The initialization command generates random credentials once and refuses to overwrite an existing .env. For a persistent database, keep its existing credentials or rotate the database role at the same time. For a separate non-evaluation environment disable setup and replace the shared secrets and database credentials before exposing services.
 
 ## Service boundaries
 
@@ -81,7 +82,7 @@ PostgreSQL is shared infrastructure. Table ownership is enforced by application 
 ## Verify
 
 ```sh
-docker compose exec -T gateway npm test
+docker compose exec -T checkout npm test
 node test/ops.js
 node test/chaos.js
 docker compose run --rm k6

@@ -23,8 +23,8 @@ const settings = Object.entries({
   STOCK: stock,
   RATE: env.RATE || 3100,
   SECONDS: env.DURATION_SECONDS || 15,
-  VUS: env.VUS || 160,
-  MAX_VUS: env.MAX_VUS || 320,
+  VUS: env.VUS || 480,
+  MAX_VUS: env.MAX_VUS || 480,
   USERS: env.USERS || 400,
 }).flatMap(([k, v]) => value(k, v));
 const run = compose([
@@ -42,6 +42,26 @@ if (!line) throw Error("No k6 report for " + store);
 const result = JSON.parse(line.slice(12));
 let audit;
 if (profile !== "catalog") {
+  if (profile === "journey") {
+    const deadline = Date.now() + 90000;
+    while (Date.now() < deadline) {
+      const settled = compose([
+        "exec",
+        "-T",
+        "db",
+        "psql",
+        "-U",
+        "blinkut",
+        "-Atc",
+        "SELECT count(*) FROM flash.orders o JOIN flash.holds h ON o.id=h.id WHERE h.store_id='" +
+          store +
+          "' AND o.status <> 'PAYMENT_PENDING'",
+      ]);
+      if (settled.status !== 0) throw Error("Could not verify settlement");
+      if (Number(settled.stdout.trim()) >= result.checkouts) break;
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+  }
   audit = compose([
     "exec",
     "-T",
@@ -53,6 +73,18 @@ if (profile !== "catalog") {
     String(stock),
   ]);
   if (audit.status !== 0) throw Error("PostgreSQL audit failed for " + store);
+  if (profile === "journey") {
+    const detail = JSON.parse(audit.stdout);
+    if (
+      !result.checkouts ||
+      detail.orders !== result.reserved ||
+      detail.orders !== result.checkouts ||
+      detail.expired_orders > 0 ||
+      detail.failed_orders !== detail.declined_orders ||
+      !detail.confirmed_orders
+    )
+      throw Error("Incomplete checkout settlement");
+  }
 }
 const pass =
   run.status === 0 &&
