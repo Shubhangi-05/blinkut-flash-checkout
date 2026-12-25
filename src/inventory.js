@@ -55,6 +55,7 @@ function coordinates({ lat, lon }) {
 const gate = `
 local t=redis.call('TIME')
 local now=t[1]*1000+math.floor(t[2]/1000)
+local function admit(KEYS,ARGV)
 local n=redis.call('INCR',KEYS[1])
 if n==1 then redis.call('PEXPIRE',KEYS[1],1000) end
 if n>20 then return -1 end
@@ -72,7 +73,37 @@ if waiting>0 or capacity<=0 then
 end
 redis.call('ZADD',KEYS[3],now,ARGV[2])
 redis.call('EXPIRE',KEYS[3],9)
-return 0`;
+return 0
+end
+local results={}
+for i=1,#KEYS,3 do
+  results[#results+1]=admit({KEYS[i],KEYS[i+1],KEYS[i+2]}, {ARGV[i],ARGV[i+1],ARGV[i+2]})
+end
+return results`;
+
+// Group admission checks from the same event-loop turn. Preserve individual
+// rate counters, FIFO tickets and lease IDs, including within a single SKU.
+let admission = [];
+function admit(buyer, suffix, id, nearest) {
+  return new Promise((resolve) => {
+    if (!admission.length) setImmediate(admitBatch);
+    admission.push({ buyer, suffix, id, nearest, resolve });
+  });
+}
+async function admitBatch() {
+  const batch = admission.splice(0, 64);
+  if (admission.length) setImmediate(admitBatch);
+  const keys = [],
+    args = [];
+  for (const { buyer, suffix, id, nearest } of batch) {
+    keys.push("rate:" + buyer, "queue:" + suffix, "active:" + suffix);
+    args.push(buyer, id, env.SLOTS || (nearest ? "16" : "512"));
+  }
+  const positions = await redis
+    .eval(gate, { keys, arguments: args })
+    .catch(() => []);
+  for (const [i, entry] of batch.entries()) entry.resolve(positions[i] ?? -3);
+}
 
 // One in-flight statement per SKU per process. Replicas synchronize on the
 // PostgreSQL stock row. Never acknowledge an item before the batch commits.
@@ -191,12 +222,7 @@ export async function reserve(req, res) {
   const id = randomUUID(),
     suffix = product(s, p),
     leases = "active:" + suffix;
-  const position = await redis
-    .eval(gate, {
-      keys: ["rate:" + buyer, "queue:" + suffix, leases],
-      arguments: [buyer, id, env.SLOTS || (nearest ? "16" : "512")],
-    })
-    .catch(() => -3);
+  const position = await admit(buyer, suffix, id, nearest);
   if (position !== 0) {
     if (position > 0) res.set("X-Queue-Position", String(position));
     throw error(429, position === -1 ? "Rate limited" : "Waiting room");

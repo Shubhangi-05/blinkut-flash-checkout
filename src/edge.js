@@ -144,7 +144,7 @@ export function edge() {
         cid: req.cid,
         headers: { authorization, "idempotency-key": key },
       };
-      if (!queue.length) timer = setTimeout(flush, 3);
+      if (!queue.length) timer = setTimeout(flush, 6);
       queue.push({ input, res, next });
       if (queue.length === batchSize) void flush();
     },
