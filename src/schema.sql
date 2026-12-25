@@ -128,6 +128,63 @@ BEGIN
 END;
 $$;
 
+-- Release the stock lock at statement commit without any intermediate RPC.
+-- A retry observes the winner, including when expiry or a reseed won.
+CREATE OR REPLACE FUNCTION transition_hold(
+  p_id uuid, p_action text, p_cid text, p_buyer uuid, p_timeout integer
+) RETURNS jsonb LANGUAGE plpgsql VOLATILE AS $$
+DECLARE
+  h holds%ROWTYPE;
+  s stock%ROWTYPE;
+  checked_at timestamptz;
+  sold boolean;
+  reason text;
+BEGIN
+  IF p_action NOT IN ('claim','release','confirm') OR p_action IS NULL THEN
+    RAISE EXCEPTION 'Invalid hold action';
+  END IF;
+  SELECT * INTO h FROM holds WHERE id=p_id AND buyer=p_buyer;
+  IF NOT FOUND THEN RETURN NULL; END IF;
+  SELECT * INTO STRICT s FROM stock
+    WHERE store_id=h.store_id AND product_id=h.product_id FOR UPDATE;
+  SELECT * INTO STRICT h FROM holds WHERE id=p_id FOR UPDATE;
+  IF h.state IN ('CONFIRMED','RELEASED') THEN
+    RETURN jsonb_build_object('state',h.state,'qty',h.qty);
+  END IF;
+
+  checked_at := clock_timestamp();
+  IF h.expires > checked_at THEN
+    IF p_action='claim' THEN
+      IF h.state='ACTIVE' THEN
+        UPDATE holds SET state='CHECKOUT', cid=p_cid,
+          expires=least(expires, checked_at+p_timeout*interval '1 second')
+          WHERE id=p_id;
+      END IF;
+      RETURN jsonb_build_object('state','CHECKOUT','qty',h.qty);
+    END IF;
+    IF h.state <> 'CHECKOUT' THEN RETURN jsonb_build_object('conflict',true); END IF;
+  END IF;
+
+  sold := h.expires > checked_at AND p_action='confirm';
+  reason := CASE WHEN sold THEN 'paid' WHEN h.expires <= checked_at THEN 'expired' ELSE 'declined' END;
+  UPDATE stock SET reserved=reserved-h.qty,
+    on_hand=on_hand-CASE WHEN sold THEN h.qty ELSE 0 END, version=version+1
+    WHERE store_id=h.store_id AND product_id=h.product_id RETURNING * INTO STRICT s;
+  UPDATE holds SET state=CASE WHEN sold THEN 'CONFIRMED' ELSE 'RELEASED' END
+    WHERE id=p_id RETURNING * INTO STRICT h;
+  INSERT INTO outbox(body) VALUES(jsonb_build_object(
+    'event_id',gen_random_uuid(),
+    'type',CASE WHEN sold THEN 'InventoryConfirmed' ELSE 'InventoryReleased' END,
+    'aggregate_key',concat('[',to_json(s.store_id)::text,',',to_json(s.product_id)::text,']'),
+    'occurred_at',clock_timestamp(), 'correlation_id',h.cid,
+    'data',jsonb_build_object('store_id',s.store_id,'product_id',s.product_id,
+      'reservation_id',p_id,'qty',h.qty,'reason',reason,
+      'available',s.on_hand-s.reserved,'version',s.version)
+  ));
+  RETURN jsonb_build_object('state',h.state,'reason',reason,'qty',h.qty);
+END;
+$$;
+
 -- Follow the same stock-before-hold lock order as callbacks and reseeds. A
 -- second sweeper skips busy stock rows and retries them on its next pass.
 CREATE OR REPLACE FUNCTION expire_batch() RETURNS bigint

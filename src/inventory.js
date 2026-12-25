@@ -280,61 +280,17 @@ export async function reserve(req, res) {
   }
 }
 
-// Lock stock before holds in every writer, including the setup hook.
+// One statement keeps the entire critical section on the database server.
 async function transition(id, action, cid, buyer) {
-  return tx(async (c) => {
-    const {
-      rows: [ref],
-    } = await c.query(
-      "SELECT store_id,product_id,buyer FROM holds WHERE id=$1",
-      [id],
-    );
-    if (!ref || (buyer && ref.buyer !== buyer))
-      throw error(404, "Reservation not found");
-    const params = [ref.store_id, ref.product_id];
-    await c.query(
-      "SELECT version FROM stock WHERE store_id=$1 AND product_id=$2 FOR UPDATE",
-      params,
-    );
-    const {
-      rows: [r],
-    } = await c.query(
-      "SELECT *,expires<=clock_timestamp() AS expired FROM holds WHERE id=$1 FOR UPDATE",
-      [id],
-    );
-    if (["CONFIRMED", "RELEASED"].includes(r.state))
-      return { state: r.state, qty: r.qty };
-    if (!r.expired) {
-      if (action === "claim") {
-        if (r.state === "ACTIVE")
-          await c.query(
-            `UPDATE holds SET state='CHECKOUT',cid=$2,expires=least(expires,clock_timestamp()+$3*interval '1 second') WHERE id=$1`,
-            [id, cid, timeout],
-          );
-        return { state: "CHECKOUT", qty: r.qty };
-      }
-      if (r.state !== "CHECKOUT") throw error(409, "Hold not claimed");
-    }
-    const sold = !r.expired && action === "confirm",
-      state = sold ? "CONFIRMED" : "RELEASED";
-    const {
-      rows: [stock],
-    } = await c.query(
-      `UPDATE stock SET reserved=reserved-$3,on_hand=on_hand-$4,version=version+1
- WHERE store_id=$1 AND product_id=$2 RETURNING *`,
-      [...params, r.qty, sold ? r.qty : 0],
-    );
-    await c.query("UPDATE holds SET state=$2 WHERE id=$1", [id, state]);
-    const reason = sold ? "paid" : r.expired ? "expired" : "declined";
-    await snapshot(
-      c,
-      sold ? "InventoryConfirmed" : "InventoryReleased",
-      stock,
-      r.cid,
-      { reservation_id: id, qty: r.qty, reason },
-    );
-    return { state, reason };
+  const { rows } = await pool.query({
+    name: "transition-hold-v1",
+    text: "SELECT transition_hold($1,$2,$3,$4,$5) AS result",
+    values: [id, action, cid, buyer, timeout],
   });
+  const result = rows[0].result;
+  if (!result) throw error(404, "Reservation not found");
+  if (result.conflict) throw error(409, "Hold not claimed");
+  return result;
 }
 export function expiry() {
   return loop(
