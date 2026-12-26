@@ -20,9 +20,24 @@ The operator supplied this k6 and PostgreSQL audit output from the 4 vCPU Debian
 
 The ledger passed. The performance test failed the 3,000 RPS and scheduled latency thresholds. There were no payments in this profile. The timing gap shows work backing up against the schedule. It does not isolate which component limited throughput. Inspect the saved store with `sudo docker compose exec -T gateway node test/audit.js rate-045d8a8d-ed5c-4ba3-840a-8312e2c457c3 500`. After expiry, current balances can differ and there can be more versions. The historical peak still counts the original holds.
 
-## Current implementation (e715f5f)
+## Storefront release · 1825cc0
 
-**All measured inventory audits found zero oversell. The capacity workflow is still red.** The sellout and mixed profiles passed on the first attempt. The checkout journey passed on a repeat. The write-only profile exceeded 3,000 RPS once on this revision but missed its scheduled p95 gate, and a repeat fell below 3,000 RPS. A 15-second spike on a shared host is insufficient evidence of reliable sustained throughput.
+The [integration run](https://github.com/Shubhangi-05/blinkut-flash-checkout/actions/runs/51938462020) passed. The [first capacity attempt](https://github.com/Shubhangi-05/blinkut-flash-checkout/actions/runs/51938461979/attempts/1) used four separate GitHub-hosted Ubuntu runners. Each ran the full stack alongside k6. Each profile scheduled 46,500 calls over 15 seconds. Completed RPS includes only responses within the window.
+
+| Profile | Completed in 15 s | RPS | HTTP p95 ms | Scheduled p95 ms | Reservations | Unexpected error rate | Oversold | Timing |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| writes | 46,397 | 3,093.13 | 103.02 | 347.29 | 46,500 | 0% | 0 | Pass |
+| hot | 46,483 | 3,098.87 | 65.75 | 90.00 | 500 | 0% | 0 | Pass |
+| mixed | 46,495 | 3,099.67 | 8.76 | 9.26 | 4,650 | 0% | 0 | Pass |
+| journey | 29,177 | 1,945.13 | 222.25 | 8,308.55 | 4,227 | 0% | 0 | Fail |
+
+Each profile eventually completed all calls with no 429s, missing calls or unexpected HTTP errors. All four PostgreSQL audits passed. Hot produced exactly 46,000 expected sold-out 409s. The journey confirmed 4,009 orders and recorded 218 simulated declines. There were no expired or pending orders. The journey failed scheduled latency and in-window throughput. These API benchmarks exclude browser asset downloads.
+
+The [unchanged journey rerun](https://github.com/Shubhangi-05/blinkut-flash-checkout/actions/runs/51938461979/attempts/2) completed 36,369 responses in 15 seconds, or 2,424.60 RPS. HTTP p95 was 223.61 ms and scheduled p95 was 3,694.20 ms. All calls finished including drain, with no unexpected errors, missing calls or 429s. The 4,227 orders reconciled to 4,020 confirmations and 207 simulated declines with no pending orders, expired orders or oversold units. The timing gates still failed.
+
+## Earlier admission batching results (e715f5f)
+
+**All measured inventory audits found zero oversell. This earlier capacity run failed.** The sellout and mixed profiles passed on the first attempt. The checkout journey passed on a repeat. The write-only profile exceeded 3,000 RPS once on this revision but missed its scheduled p95 gate, and a repeat fell below 3,000 RPS. A 15-second spike on a shared host is insufficient evidence of reliable sustained throughput.
 
 Each load profile ran against an isolated Docker Compose deployment on a GitHub-hosted Ubuntu runner. k6 shared that runner. The test offered 3,100 customer HTTP requests/s over a 15-second window and counted late responses separately. This target measures API throughput. It includes reads in the mixed and journey workloads and expected stock conflicts in the sellout workload.
 
