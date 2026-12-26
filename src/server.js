@@ -1,14 +1,52 @@
 import http from "node:http";
 import express from "express";
 import { fileURLToPath } from "node:url";
-import { app, start, role, env, redis, error } from "./common.js";
+import {
+  app,
+  start,
+  role,
+  env,
+  redis,
+  error,
+  beginRequest,
+  sendError,
+} from "./common.js";
 import { catalog, projector } from "./catalog.js";
 import { inventory, expiry } from "./inventory.js";
 import { checkout } from "./checkout.js";
 import { relay, notifications } from "./events.js";
 import { provider } from "./provider.js";
 import { ops } from "./ops.js";
-import { agent, edge, receiveBatches } from "./edge.js";
+import { agent, edge, receiveBatches, acceptsCart, fastEdge } from "./edge.js";
+
+// Skip Express routing for the two common request shapes. Encoded paths,
+// query strings and other body formats use the standard handlers.
+const catalogPath = /^\/api\/stores\/([a-zA-Z0-9._~-]+)\/products$/;
+function dispatch(req, res) {
+  let route;
+  if (req.method === "GET") {
+    const match = catalogPath.exec(req.url);
+    if (!match) return app(req, res);
+    req.params = { storeId: match[1] };
+    route = "/api/stores/:storeId/products";
+  } else if (
+    req.method === "POST" &&
+    req.url === "/api/cart/reserve" &&
+    acceptsCart(req)
+  ) {
+    route = "/api/cart/reserve";
+  } else return app(req, res);
+  const fail = (e) => {
+    req.resume();
+    sendError(e, req, res);
+  };
+  if (!beginRequest(req, res, route)) return fail(error(429, "Service busy"));
+  try {
+    fastEdge(req, res, fail);
+  } catch (e) {
+    fail(e);
+  }
+}
 
 function gateway() {
   app.get("/openapi.json", (_, res) =>
@@ -80,4 +118,4 @@ const services = {
 };
 services[role]();
 if (role === "inventory") receiveBatches();
-start();
+start(role === "gateway" ? dispatch : app);

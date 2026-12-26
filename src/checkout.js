@@ -59,7 +59,8 @@ const createOrder = `
   )
   SELECT id, status FROM created
   UNION ALL
-  SELECT id, status FROM orders WHERE id = $1 AND buyer = $2`;
+  SELECT id, status FROM orders
+  WHERE NOT EXISTS (SELECT FROM created) AND id = $1 AND buyer = $2`;
 
 // Inventory serializes confirm/release and always returns its terminal state.
 // A webhook and the reconciliation consumer can race here. Only the winner
@@ -146,10 +147,11 @@ export function checkout() {
   app.get("/api/orders/:id", async (req, res) => {
     const {
       rows: [order],
-    } = await pool.query(
-      "SELECT id,status,created_at FROM orders WHERE id=$1 AND buyer=$2",
-      [uuid(req.params.id), identity(req)],
-    );
+    } = await pool.query({
+      name: "get-buyer-order-v1",
+      text: "SELECT id,status,created_at FROM orders WHERE id=$1 AND buyer=$2",
+      values: [uuid(req.params.id), identity(req)],
+    });
     if (!order) throw error(404, "Order not found");
     res.json(order);
   });
@@ -176,10 +178,11 @@ export function checkout() {
     const paid = outcome !== "failed";
     const {
       rows: [o],
-    } = await pool.query(
-      "SELECT buyer, cid, status FROM orders WHERE id = $1",
-      [id],
-    );
+    } = await pool.query({
+      name: "webhook-order-v1",
+      text: "SELECT buyer, cid, status FROM orders WHERE id = $1",
+      values: [id],
+    });
     if (!o) throw error(404, "Unknown order");
     let status = o.status;
     if (status === "PAYMENT_PENDING") {
@@ -204,17 +207,27 @@ export function checkout() {
     ["InventoryReleased", "InventoryConfirmed", "HoldCancelled"],
     async (c, events) => {
       const ids = events.map((e) => e.data.reservation_id || e.data.order_id);
-      // Wait for checkout creation, then take a fresh snapshot. Most payment
-      // webhooks already settled their order and need no second write.
-      await c.query(
-        `SELECT pg_advisory_xact_lock(k) FROM
-        (SELECT DISTINCT hashtextextended(id,3) AS k FROM unnest($1::text[]) AS id ORDER BY k) keys`,
-        [ids],
-      );
-      const { rows } = await c.query(
-        "SELECT id FROM orders WHERE id=ANY($1::uuid[]) AND status='PAYMENT_PENDING'",
-        [ids],
-      );
+      // Terminal orders never reopen. Skip their advisory locks and skip the
+      // entire second query when the webhooks already settled this batch.
+      // Missing orders may still be in an uncommitted checkout transaction.
+      const locks = await c.query({
+        name: "lock-unsettled-orders-v1",
+        text: `SELECT pg_advisory_xact_lock(k) FROM (
+          SELECT DISTINCT hashtextextended(i.id,3) AS k
+          FROM unnest($1::text[]) AS i(id)
+          LEFT JOIN orders o ON o.id = i.id::uuid
+          WHERE o.id IS NULL OR o.status = 'PAYMENT_PENDING'
+          ORDER BY k
+        ) keys`,
+        values: [ids],
+      });
+      if (!locks.rowCount) return;
+      // Take a fresh snapshot after waiting for checkout creation.
+      const { rows } = await c.query({
+        name: "pending-orders-v1",
+        text: "SELECT id FROM orders WHERE id=ANY($1::uuid[]) AND status='PAYMENT_PENDING'",
+        values: [ids],
+      });
       const pending = new Set(rows.map((r) => r.id));
       for (const [i, e] of events.entries()) {
         if (pending.delete(ids[i]))

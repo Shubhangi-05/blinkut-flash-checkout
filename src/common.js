@@ -1,4 +1,5 @@
 import pg from "pg";
+import { createServer } from "node:http";
 import { createClient } from "redis";
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
@@ -159,31 +160,52 @@ app.get("/health", (_, res) => res.json({ service: role, status: "ok" }));
 app.get("/metrics", async (_, res) =>
   res.type(register.contentType).send(await register.metrics()),
 );
+// Redis is a short-lived dashboard rollup. Prometheus still observes every
+// request immediately. Assign the minute at completion, even across rollover.
+const minutes = new Map();
+function recordMinute(route, status, ms) {
+  const k = "ops:minute:" + Math.floor(Date.now() / 60000);
+  let counts = minutes.get(k);
+  if (!counts) {
+    if (!minutes.size) setTimeout(flushMinutes, 50).unref();
+    counts = new Map([["duration_ms", 0]]);
+    minutes.set(k, counts);
+  }
+  const field = route + " " + status;
+  counts.set(field, (counts.get(field) || 0) + 1);
+  counts.set("duration_ms", counts.get("duration_ms") + Math.round(ms));
+}
+function flushMinutes() {
+  for (const [k, counts] of minutes) {
+    const batch = redis.multi();
+    for (const [field, count] of counts) batch.hIncrBy(k, field, count);
+    batch
+      .expire(k, 86400)
+      .exec()
+      .catch(() => {});
+  }
+  minutes.clear();
+}
+
 let active = 0;
-app.use((req, res, next) => {
-  req.cid = req.get("X-Correlation-ID")?.slice(0, 100) || randomUUID();
-  res.set("X-Correlation-ID", req.cid);
+const maxActive = Number(env.MAX_ACTIVE || 300);
+export function beginRequest(req, res, knownRoute) {
+  req.cid = req.headers["x-correlation-id"]?.slice(0, 100) || randomUUID();
+  res.setHeader("X-Correlation-ID", req.cid);
   const start = performance.now();
   active++;
   res.once("close", () => {
     active--;
-    const route = req.route?.path || "other",
+    const route = knownRoute || req.route?.path || "other",
       ms = performance.now() - start,
       status = res.statusCode;
-    access(route, status, req.cid, ms, res.locals.reason);
-    if (role === "checkout" && redis.isReady) {
-      const k = "ops:minute:" + Math.floor(Date.now() / 60000);
-      redis
-        .multi()
-        .hIncrBy(k, route + " " + status, 1)
-        .hIncrBy(k, "duration_ms", Math.round(ms))
-        .expire(k, 86400)
-        .exec()
-        .catch(() => {});
-    }
+    access(route, status, req.cid, ms, res.locals?.reason);
+    if (role === "checkout" && redis.isReady) recordMinute(route, status, ms);
   });
-  if (active > Number(env.MAX_ACTIVE || 300))
-    return next(error(429, "Service busy"));
+  return active <= maxActive;
+}
+app.use((req, res, next) => {
+  if (!beginRequest(req, res)) return next(error(429, "Service busy"));
   next();
 });
 if (role === "inventory")
@@ -201,19 +223,29 @@ if (role !== "gateway")
       },
     }),
   );
-export function start() {
-  app.use((e, req, res, next) => {
-    if (res.headersSent) return next(e);
-    const status =
-      e.status || (["55P03", "57014"].includes(e.code) ? 429 : 500);
-    if (status === 429) res.set("Retry-After", "1");
-    res.locals.reason = status >= 500 ? e.code || "upstream_error" : e.message;
-    if (status >= 500)
-      log("request_error", { correlation_id: req.cid, message: e.message });
-    res.status(status).json({
+export function sendError(e, req, res) {
+  if (res.headersSent || res.destroyed) return;
+  const status = e.status || (["55P03", "57014"].includes(e.code) ? 429 : 500);
+  if (status === 429) res.setHeader("Retry-After", "1");
+  res.locals ??= {};
+  res.locals.reason = status >= 500 ? e.code || "upstream_error" : e.message;
+  if (status >= 500)
+    log("request_error", { correlation_id: req.cid, message: e.message });
+  res.statusCode = status;
+  res.setHeader("Content-Type", "application/json; charset=utf-8");
+  res.end(
+    JSON.stringify({
       error: status >= 500 ? "Service unavailable" : e.message,
       correlation_id: req.cid,
-    });
+    }),
+  );
+}
+export function start(handler = app) {
+  app.use((e, req, res, next) => {
+    if (res.headersSent) return next(e);
+    sendError(e, req, res);
   });
-  app.listen(Number(env.PORT || 8000), "0.0.0.0", () => log("ready"));
+  createServer(handler).listen(Number(env.PORT || 8000), "0.0.0.0", () =>
+    log("ready"),
+  );
 }

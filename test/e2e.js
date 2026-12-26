@@ -57,6 +57,43 @@ async function eventually(fn) {
   }
   assert.fail("Timed out waiting for " + fn);
 }
+test("native and Express gateway routes share auth, tracing and reservation keys", async () => {
+  const [t] = await seed(1);
+  const cid = randomUUID(),
+    k = randomUUID();
+  const cart = JSON.stringify({ store_id, product_id, qty: 1 });
+  async function send(body, code, type = "application/json", token = t) {
+    const r = await fetch(base + "/api/cart/reserve", {
+      method: "POST",
+      headers: {
+        "Content-Type": type,
+        "X-Correlation-ID": cid,
+        "Idempotency-Key": k,
+        ...(token ? { Authorization: "Bearer " + token } : {}),
+      },
+      body,
+    });
+    assert.equal(r.status, code);
+    assert.equal(r.headers.get("x-correlation-id"), cid);
+    return r.json();
+  }
+  await send("{", 400);
+  await send("null", 400);
+  await send(" ".repeat(4097), 413);
+  await send(cart, 401, "application/json", null);
+  await send(cart, 401, "application/json", "invalid");
+  const first = await send(cart, 200);
+  assert.ok(first.reservation_id);
+  const replay = await send(cart, 200, "application/json; charset=utf-8");
+  assert.equal(first.reservation_id, replay.reservation_id);
+  for (const query of ["", "?fresh=1"]) {
+    const url = base + "/api/stores/" + store_id + "/products" + query;
+    const r = await fetch(url, { headers: { "X-Correlation-ID": cid } });
+    assert.equal(r.status, 200);
+    assert.equal(r.headers.get("x-correlation-id"), cid);
+    await r.json();
+  }
+});
 test("storefront serves only public assets and guest sessions preserve inventory", async () => {
   const root = await fetch(base + "/");
   assert.equal(root.status, 200);

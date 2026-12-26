@@ -1,0 +1,449 @@
+{
+  "source": "Operator-supplied test-vm --full summaries on the same four-vCPU Google Cloud VM before gateway optimization. Docker CPU uses 100% per logical CPU. Each service was sampled over its own lifetime within each profile, including warmup and drain. Peaks need not be simultaneous.",
+  "runs": [
+    {
+      "k6_threshold_log_utc": "2026-12-26T11:29:20Z",
+      "result": {
+        "profile": "hot",
+        "store": "rate-f9020dd3-a418-4dcc-aa3e-db48f5a03f76",
+        "stock": 500,
+        "rate": 3100,
+        "seconds": 15,
+        "scheduled": 46500,
+        "completed": 46500,
+        "within_window": 28329,
+        "completed_rps": 1888.6,
+        "scheduler": "paced",
+        "dropped": 0,
+        "scheduled_p95_ms": 8328.751623535156,
+        "success": 500,
+        "reserved": 500,
+        "checkouts": 0,
+        "sold_out": 46000,
+        "shed": 0,
+        "unexpected_rate": 0,
+        "p95_ms": 171.79594129999995,
+        "oversold": 0
+      },
+      "audit": {
+        "store_id": "rate-f9020dd3-a418-4dcc-aa3e-db48f5a03f76",
+        "product_id": "flash",
+        "seeded_units": 500,
+        "on_hand": 500,
+        "reserved": 500,
+        "available": 0,
+        "unique_reservations": 500,
+        "accepted_units": 500,
+        "outstanding_holds": 500,
+        "outstanding_units": 500,
+        "released_units": 0,
+        "sold_units": 0,
+        "orders": 0,
+        "confirmed_orders": 0,
+        "confirmed_units": 0,
+        "failed_orders": 0,
+        "declined_orders": 0,
+        "expired_orders": 0,
+        "pending_orders": 0,
+        "snapshots": 501,
+        "peak_committed_units": 500,
+        "oversell_count": 0,
+        "passed": true,
+        "issues": []
+      },
+      "verdict": {
+        "goal": 3000,
+        "profile": "hot",
+        "pass": false,
+        "store": "rate-f9020dd3-a418-4dcc-aa3e-db48f5a03f76"
+      },
+      "container_cpu_percent": {
+        "gateway": {
+          "mean": 72.66,
+          "peak": 105.73
+        },
+        "db": {
+          "mean": 61.42,
+          "peak": 88.84
+        },
+        "k6": {
+          "mean": 50.41,
+          "peak": 83.93
+        },
+        "broker": {
+          "mean": 20.35,
+          "peak": 47.28
+        },
+        "inventory": {
+          "mean": 19.92,
+          "peak": 43.51
+        },
+        "relay": {
+          "mean": 6.66,
+          "peak": 12.12
+        },
+        "checkout": {
+          "mean": 5.58,
+          "peak": 11.93
+        },
+        "projector": {
+          "mean": 4.86,
+          "peak": 8.06
+        },
+        "provider": {
+          "mean": 3.15,
+          "peak": 4.08
+        },
+        "notifications": {
+          "mean": 2.37,
+          "peak": 3.25
+        },
+        "ops": {
+          "mean": 0.54,
+          "peak": 1.94
+        },
+        "expiry": {
+          "mean": 0.43,
+          "peak": 0.65
+        },
+        "catalog": {
+          "mean": 0.07,
+          "peak": 0.26
+        }
+      }
+    },
+    {
+      "k6_threshold_log_utc": "2026-12-26T11:29:59Z",
+      "result": {
+        "profile": "mixed",
+        "store": "rate-a569c729-0a10-4dfa-b24c-79be94f2e532",
+        "stock": 50000,
+        "rate": 3100,
+        "seconds": 15,
+        "scheduled": 46500,
+        "completed": 46500,
+        "within_window": 38066,
+        "completed_rps": 2537.733333333333,
+        "scheduler": "paced",
+        "dropped": 0,
+        "scheduled_p95_ms": 3126.098303222656,
+        "success": 46500,
+        "reserved": 4650,
+        "checkouts": 0,
+        "sold_out": 0,
+        "shed": 0,
+        "unexpected_rate": 0,
+        "p95_ms": 173.59706369999986,
+        "oversold": 0
+      },
+      "audit": {
+        "store_id": "rate-a569c729-0a10-4dfa-b24c-79be94f2e532",
+        "product_id": "flash",
+        "seeded_units": 50000,
+        "on_hand": 50000,
+        "reserved": 4650,
+        "available": 45350,
+        "unique_reservations": 4650,
+        "accepted_units": 4650,
+        "outstanding_holds": 4650,
+        "outstanding_units": 4650,
+        "released_units": 0,
+        "sold_units": 0,
+        "orders": 0,
+        "confirmed_orders": 0,
+        "confirmed_units": 0,
+        "failed_orders": 0,
+        "declined_orders": 0,
+        "expired_orders": 0,
+        "pending_orders": 0,
+        "snapshots": 4651,
+        "peak_committed_units": 4650,
+        "oversell_count": 0,
+        "passed": true,
+        "issues": []
+      },
+      "verdict": {
+        "goal": 3000,
+        "profile": "mixed",
+        "pass": false,
+        "store": "rate-a569c729-0a10-4dfa-b24c-79be94f2e532"
+      },
+      "container_cpu_percent": {
+        "gateway": {
+          "mean": 76.24,
+          "peak": 119.66
+        },
+        "k6": {
+          "mean": 63.6,
+          "peak": 101.49
+        },
+        "db": {
+          "mean": 23.15,
+          "peak": 45.76
+        },
+        "broker": {
+          "mean": 9.35,
+          "peak": 51.92
+        },
+        "inventory": {
+          "mean": 5.32,
+          "peak": 22.89
+        },
+        "relay": {
+          "mean": 4.11,
+          "peak": 9.21
+        },
+        "projector": {
+          "mean": 2.88,
+          "peak": 4.32
+        },
+        "provider": {
+          "mean": 2.23,
+          "peak": 2.58
+        },
+        "catalog": {
+          "mean": 1.79,
+          "peak": 6.94
+        },
+        "checkout": {
+          "mean": 1.57,
+          "peak": 2.01
+        },
+        "notifications": {
+          "mean": 1.49,
+          "peak": 1.81
+        },
+        "ops": {
+          "mean": 0.69,
+          "peak": 2.89
+        },
+        "expiry": {
+          "mean": 0.34,
+          "peak": 0.53
+        }
+      }
+    },
+    {
+      "k6_threshold_log_utc": "2026-12-26T11:30:45Z",
+      "result": {
+        "profile": "writes",
+        "store": "rate-c822a169-696c-4ea3-8751-e804c05feb4e",
+        "stock": 50000,
+        "rate": 3100,
+        "seconds": 15,
+        "scheduled": 46500,
+        "completed": 46500,
+        "within_window": 26713,
+        "completed_rps": 1780.8666666666666,
+        "scheduler": "paced",
+        "dropped": 0,
+        "scheduled_p95_ms": 10407.84669189453,
+        "success": 46500,
+        "reserved": 46500,
+        "checkouts": 0,
+        "sold_out": 0,
+        "shed": 0,
+        "unexpected_rate": 0,
+        "p95_ms": 184.35918949999999,
+        "oversold": 0
+      },
+      "audit": {
+        "store_id": "rate-c822a169-696c-4ea3-8751-e804c05feb4e",
+        "product_id": "flash",
+        "seeded_units": 50000,
+        "on_hand": 50000,
+        "reserved": 46500,
+        "available": 3500,
+        "unique_reservations": 46500,
+        "accepted_units": 46500,
+        "outstanding_holds": 46500,
+        "outstanding_units": 46500,
+        "released_units": 0,
+        "sold_units": 0,
+        "orders": 0,
+        "confirmed_orders": 0,
+        "confirmed_units": 0,
+        "failed_orders": 0,
+        "declined_orders": 0,
+        "expired_orders": 0,
+        "pending_orders": 0,
+        "snapshots": 46501,
+        "peak_committed_units": 46500,
+        "oversell_count": 0,
+        "passed": true,
+        "issues": []
+      },
+      "verdict": {
+        "goal": 3000,
+        "profile": "writes",
+        "pass": false,
+        "store": "rate-c822a169-696c-4ea3-8751-e804c05feb4e"
+      },
+      "container_cpu_percent": {
+        "gateway": {
+          "mean": 77.48,
+          "peak": 114.94
+        },
+        "db": {
+          "mean": 73.08,
+          "peak": 130.86
+        },
+        "k6": {
+          "mean": 48.11,
+          "peak": 70.07
+        },
+        "broker": {
+          "mean": 24.76,
+          "peak": 76.35
+        },
+        "inventory": {
+          "mean": 14.6,
+          "peak": 25.04
+        },
+        "relay": {
+          "mean": 7.26,
+          "peak": 12.73
+        },
+        "projector": {
+          "mean": 5.21,
+          "peak": 7.6
+        },
+        "provider": {
+          "mean": 3.24,
+          "peak": 5.05
+        },
+        "notifications": {
+          "mean": 2.51,
+          "peak": 4.08
+        },
+        "checkout": {
+          "mean": 2.44,
+          "peak": 3.58
+        },
+        "ops": {
+          "mean": 0.64,
+          "peak": 2.32
+        },
+        "expiry": {
+          "mean": 0.33,
+          "peak": 0.48
+        },
+        "catalog": {
+          "mean": 0.07,
+          "peak": 0.27
+        }
+      }
+    },
+    {
+      "k6_threshold_log_utc": "2026-12-26T11:31:39Z",
+      "result": {
+        "profile": "journey",
+        "store": "rate-254b0f88-8a24-430a-8165-5b217d786b7d",
+        "stock": 50000,
+        "rate": 3100,
+        "seconds": 15,
+        "scheduled": 46500,
+        "completed": 46500,
+        "within_window": 21132,
+        "completed_rps": 1408.8,
+        "scheduler": "paced",
+        "dropped": 0,
+        "scheduled_p95_ms": 17111.41943359375,
+        "success": 46500,
+        "reserved": 4227,
+        "checkouts": 4227,
+        "sold_out": 0,
+        "shed": 0,
+        "unexpected_rate": 0,
+        "p95_ms": 312.9682375999999,
+        "oversold": 0
+      },
+      "audit": {
+        "store_id": "rate-254b0f88-8a24-430a-8165-5b217d786b7d",
+        "product_id": "flash",
+        "seeded_units": 50000,
+        "on_hand": 45960,
+        "reserved": 0,
+        "available": 45960,
+        "unique_reservations": 4227,
+        "accepted_units": 4227,
+        "outstanding_holds": 0,
+        "outstanding_units": 0,
+        "released_units": 187,
+        "sold_units": 4040,
+        "orders": 4227,
+        "confirmed_orders": 4040,
+        "confirmed_units": 4040,
+        "failed_orders": 187,
+        "declined_orders": 187,
+        "expired_orders": 0,
+        "pending_orders": 0,
+        "snapshots": 8455,
+        "peak_committed_units": 4124,
+        "oversell_count": 0,
+        "passed": true,
+        "issues": []
+      },
+      "verdict": {
+        "goal": 3000,
+        "profile": "journey",
+        "pass": false,
+        "store": "rate-254b0f88-8a24-430a-8165-5b217d786b7d"
+      },
+      "container_cpu_percent": {
+        "db": {
+          "mean": 78.06,
+          "peak": 144.05
+        },
+        "gateway": {
+          "mean": 55.62,
+          "peak": 88.22
+        },
+        "checkout": {
+          "mean": 48.9,
+          "peak": 89.68
+        },
+        "k6": {
+          "mean": 42.14,
+          "peak": 61.22
+        },
+        "inventory": {
+          "mean": 26.89,
+          "peak": 38.17
+        },
+        "broker": {
+          "mean": 13.9,
+          "peak": 73.17
+        },
+        "provider": {
+          "mean": 10.7,
+          "peak": 26.47
+        },
+        "relay": {
+          "mean": 4.65,
+          "peak": 9.52
+        },
+        "notifications": {
+          "mean": 4.1,
+          "peak": 10.08
+        },
+        "projector": {
+          "mean": 3.99,
+          "peak": 11.39
+        },
+        "catalog": {
+          "mean": 1.41,
+          "peak": 4.01
+        },
+        "ops": {
+          "mean": 1.05,
+          "peak": 8.8
+        },
+        "expiry": {
+          "mean": 0.33,
+          "peak": 0.5
+        }
+      }
+    }
+  ]
+}

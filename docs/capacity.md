@@ -2,6 +2,29 @@
 
 ## Competition VM · Google Cloud
 
+### Full suite on 26 December 2026, before gateway optimization
+
+The operator ran `scripts/test-vm.sh --full` on the four-vCPU Debian VM. The nine health, integration, MCP, smoke, inventory, recovery, reservation and checkout checks passed, including the post-load health check. **All four timing checks failed. All four stock audits passed with zero overselling.** [View the measurements, PostgreSQL audits and Docker CPU samples](evidence/vm-2026-12-26-full.json).
+
+Each profile offered 3,100 HTTP requests/s for 15 seconds to the internal gateway. k6 shared the VM. Each completed all 46,500 requests including drain, with zero unexpected errors, 429s or dropped calls. The target requires at least 3,000 in-window requests/s and both p95 measurements below 500 ms.
+
+| Profile | Completed in 15 s | Requests/s | HTTP p95 ms | Scheduled p95 ms | Oversold |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| hot | 28,329 | 1,888.60 | 171.80 | 8,328.75 | 0 |
+| mixed | 38,066 | 2,537.73 | 173.60 | 3,126.10 | 0 |
+| writes | 26,713 | 1,780.87 | 184.36 | 10,407.85 | 0 |
+| journey | 21,132 | 1,408.80 | 312.97 | 17,111.42 | 0 |
+
+The hot store accepted 500 holds and returned 46,000 expected sold-out conflicts. The journey created 4,227 orders. All 4,040 successful payments confirmed and all 187 simulated declines released stock. The initial 50,000 units reconciled to 45,960 available and 4,040 sold, with no pending or expired orders.
+
+Docker reported gateway CPU peaks of 106%, 120% and 115% on hot, mixed and writes. During the journey PostgreSQL peaked at 144%, checkout at 90% and the gateway at 88%. A value of 100% corresponds to one logical CPU. Samples include warmup and drain. The peaks occurred at potentially different times and cannot establish a specific cause such as database lock contention.
+
+### Changes to measure on the next run
+
+The gateway uses Node HTTP directly for common catalog reads and small JSON reservations. Both the optimized and Express routes share request admission, tracing, metrics, cache and reservation logic. Checkout skips redundant lookups and avoids locking already settled orders during reconciliation. Its Redis dashboard aggregates completion counts by minute in 50 ms batches. A process crash can lose an unflushed dashboard sample. Prometheus observations are immediate. No stock, payment, outbox or benchmark threshold changed. The figures above predate these changes.
+
+### Earlier individual runs
+
 **26 December 2026 · All four PostgreSQL audits passed with zero oversold units. All four workloads missed the 3,000 requests/s goal and the scheduled p95 limit of 500 ms.** [Download the k6 summaries and stock audits](evidence/vm-2026-12-26.json).
 
 The operator ran `sudo node load/run.mjs PROFILE` for each profile below on a Debian 13 VM with four vCPUs. Docker Compose hosted both k6 and the application. Requests went to the internal gateway, bypassing public HTTPS. Each run scheduled 3,100 requests/s for 15 seconds against a separate test store. The supplied terminal output did not include a commit ID or CPU samples.
