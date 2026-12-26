@@ -1,5 +1,25 @@
 # Fixed-rate spike testing
 
+## Competition VM · Google Cloud
+
+The operator supplied this k6 and PostgreSQL audit output from the 4 vCPU Debian 13 VM before the storefront release. The load generator ran on the same host as Docker Compose and used the internal gateway. The run did not traverse the public HTTPS endpoint. Reproduce with `sudo node load/run.mjs hot` on a configured checkout. Each invocation seeds a new store.
+
+| Measurement | Observed |
+| --- | ---: |
+| Offered rate for 15 seconds | 3,100 requests/s |
+| Responses inside 15 seconds | 34,076 |
+| In-window throughput | 2,271.73 requests/s |
+| Completed including drain | 46,500 |
+| Late completions | 12,424 |
+| HTTP p95 | 142.18 ms |
+| Scheduled p95 | 4,898.43 ms |
+| Successful holds / expected sold-out 409s | 500 / 46,000 |
+| Unexpected error rate / shed / missing | 0% / 0 / 0 |
+| Seeded units / peak committed / oversold | 500 / 500 / 0 |
+| Stock history versions | 501 |
+
+The ledger passed. The performance test failed the 3,000 RPS and scheduled latency thresholds. There were no payments in this profile. The timing gap shows work backing up against the schedule. It does not isolate which component limited throughput. Inspect the saved store with `sudo docker compose exec -T gateway node test/audit.js rate-045d8a8d-ed5c-4ba3-840a-8312e2c457c3 500`. After expiry, current balances can differ and there can be more versions. The historical peak still counts the original holds.
+
 ## Current implementation (e715f5f)
 
 **All measured inventory audits found zero oversell. The capacity workflow is still red.** The sellout and mixed profiles passed on the first attempt. The checkout journey passed on a repeat. The write-only profile exceeded 3,000 RPS once on this revision but missed its scheduled p95 gate, and a repeat fell below 3,000 RPS. A 15-second spike on a shared host is insufficient evidence of reliable sustained throughput.

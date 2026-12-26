@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#075339" />
+    <title>Blinkut • Festival Flash Sale</title>
+    <link rel="icon" href="/shop/bolt.svg" />
+    <link
+      rel="preload"
+      as="font"
+      href="/shop/jakarta.woff2"
+      type="font/woff2"
+      crossorigin
+    />
+    <link rel="stylesheet" href="/shop/shop.css" />
+    <script src="/shop/shop.js" defer></script>
+    <script src="/shop/checkout.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap nav">
+        <a class="brand" href="/" aria-label="Blinkut home"
+          ><img src="/shop/bolt.svg" alt="" />blinkut</a
+        >
+        <label class="location">
+          <span data-icon="pin"></span>
+          <span
+            ><small>Shopping at</small
+            ><strong id="storeName">Store 001</strong></span
+          >
+          <span data-icon="down"></span>
+          <select id="store" aria-label="Choose a store"></select>
+        </label>
+        <label class="search"
+          ><span data-icon="search"></span
+          ><input
+            id="search"
+            type="search"
+            placeholder="Search sweets, snacks, gifts…"
+            aria-label="Search products"
+        /></label>
+        <div class="actions">
+          <button id="saved" aria-label="Saved items" aria-pressed="false">
+            <span data-icon="heart"></span><span class="navText">Saved</span>
+          </button>
+          <button id="orders" class="primary" aria-label="My orders">
+            <span data-icon="bag"></span><span class="orderText">My orders</span
+            ><span hidden id="count"></span>
+          </button>
+        </div>
+      </div>
+    </header>
+    <main class="wrap">
+      <section class="hero" aria-label="Today's offer">
+        <div class="kicker"><span class="pulse"></span>Live now</div>
+        <h1>Festival <em>Flash Sale</em></h1>
+        <p>Every item just <b>₹1</b>. Only while stocks last.</p>
+        <button id="help">How it works <span data-icon="arrow"></span></button>
+      </section>
+      <nav id="categories" aria-label="Product categories"></nav>
+      <div class="tools">
+        <h2 id="heading">All products</h2>
+        <span id="total" aria-live="polite"></span>
+        <label class="switch"
+          ><input type="checkbox" id="inStock" /><span></span>In stock
+          only</label
+        >
+        <label class="sort"
+          ><span data-icon="sort"></span><span id="sortName">Sort by</span
+          ><span data-icon="down"></span>
+          <select id="sort" aria-label="Sort products">
+            <option value="default">Featured</option>
+            <option value="name">Name A–Z</option>
+            <option value="stock">Most stock</option>
+          </select>
+        </label>
+      </div>
+      <section id="grid" aria-labelledby="heading"></section>
+      <div id="notice" role="status">Checking store stock…</div>
+      <noscript>Enable JavaScript to load products and reserve stock.</noscript>
+      <footer>
+        <strong>Blinkut</strong><span>Demo store · Simulated payments only</span
+        ><a href="/openapi.json">API docs</a>
+      </footer>
+    </main>
+    <dialog id="modal" aria-labelledby="dialogTitle">
+      <button id="close" class="round" aria-label="Close">
+        <span data-icon="close"></span>
+      </button>
+      <div id="content" aria-live="polite"></div>
+    </dialog>
+    <div id="toast" role="status" hidden></div>
+  </body>
+</html>

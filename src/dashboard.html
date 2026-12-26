@@ -1,183 +1,532 @@
 <!doctype html>
 <html lang="en">
-  <meta charset="utf-8" /><meta
-    name="viewport"
-    content="width=device-width,initial-scale=1"
-  />
-  <title>Blinkut · Sale operations</title>
-  <style>
-    body {
-      background: #f5f6f2;
-      color: #122d28;
-      max-width: 1050px;
-      margin: auto;
-      padding: 4vw;
-      font: 16px system-ui;
-    }
-    h1 {
-      letter-spacing: -1.6px;
-      font-size: clamp(26px, 4vw, 44px);
-      margin: 12px 0;
-    }
-    section {
-      padding: 22px;
-      border: 1px solid #dce4dd;
-      background: white;
-      border-radius: 14px;
-      margin: 16px 0;
-      overflow: auto;
-    }
-    header,
-    b {
-      color: #207452;
-      font-size: 14px;
-      font-weight: 700;
-      letter-spacing: 0.06em;
-    }
-    table {
-      width: 100%;
-      text-align: right;
-      border-collapse: collapse;
-      font-variant-numeric: tabular-nums;
-    }
-    td,
-    th {
-      padding: 10px;
-      border-bottom: 1px solid #e9eeea;
-      white-space: nowrap;
-    }
-    th {
-      color: #51675f;
-      font-size: 13px;
-    }
-    td:first-child,
-    th:first-child {
-      text-align: left;
-    }
-    button,
-    input {
-      padding: 10px;
-      border-radius: 7px;
-      border: 1px solid #ccd9cf;
-      font: inherit;
-    }
-    button {
-      color: white;
-      background: #165440;
-      cursor: pointer;
-    }
-    pre {
-      white-space: pre-wrap;
-      overflow-wrap: anywhere;
-    }
-    .bad {
-      color: #aa3c1a;
-    }
-    svg {
-      width: 100%;
-      height: 110px;
-      margin-top: 12px;
-    }
-    #queue {
-      float: right;
-    }
-    small {
-      color: #52635b;
-    }
-  </style>
-  <header>BLINKUT &nbsp; / &nbsp; OPERATIONS</header>
-  <h1>Festival checkout</h1>
-  <small id="stamp">Connecting to services…</small>
-  <section>
-    <span id="queue"></span><b>Gateway requests / second</b>
-    <svg viewBox="0 0 900 110" preserveAspectRatio="none">
-      <path d="M0 109H900 M0 55H900 M0 1H900" stroke="#dfe8e1" />
-      <polyline id="trend" fill="none" stroke="#148456" stroke-width="3" />
-    </svg>
-    <table>
-      <thead>
-        <tr>
-          <th>Service</th>
-          <th>State</th>
-          <th>Ops / s</th>
-          <th>5xx</th>
-          <th>429</th>
-          <th>Mean ms</th>
-        </tr>
-      </thead>
-      <tbody id="rows"></tbody>
-    </table>
-    <small
-      >Counts cover the last scrape interval. A dash means no sample is
-      available.</small
-    >
-  </section>
-  <section>
-    <h2>Investigate a checkout spike</h2>
-    <label>Local time <input id="at" type="datetime-local" /></label>
-    <button id="ask">Inspect minute</button>
-    <p id="answer"></p>
-    <details>
-      <summary>Metrics and correlated logs</summary>
-      <pre id="evidence"></pre>
-    </details>
-  </section>
-  <script>
-    const $ = (id) => document.getElementById(id);
-    async function refresh() {
-      try {
-        const { queue, history } = await (await fetch("/snapshot")).json();
-        const latest = history.at(-1);
-        if (!latest) return;
-        $("stamp").textContent =
-          "Updated " +
-          new Date(latest.at).toLocaleTimeString() +
-          " · refreshes every 3 seconds";
-        $("queue").textContent =
-          queue.outstanding + " unpublished · " + queue.dead + " dead letters";
-        $("rows").replaceChildren();
-        for (const r of latest.rows) {
-          const tr = $("rows").insertRow();
-          for (const val of [
-            r.service,
-            r.state,
-            r.rate?.toFixed(1),
-            r.errors,
-            r.rejected,
-            r.ms?.toFixed(1),
-          ])
-            tr.insertCell().textContent = val ?? "—";
-          if (r.errors || r.state === "down") tr.className = "bad";
-        }
-        const values = history.map((x) => x.rows[0].rate || 0);
-        $("trend").setAttribute(
-          "points",
-          values
-            .map((n, i) =>
-              [
-                (i * 900) / Math.max(1, values.length - 1),
-                109 - (n * 106) / Math.max(1, ...values),
-              ].join(","),
-            )
-            .join(" "),
-        );
-      } catch {
-        $("stamp").textContent = "Refresh failed · retrying";
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Blinkut · Operations</title>
+    <link rel="icon" href="/bolt.svg" />
+    <style>
+      @font-face {
+        font-family: Jakarta;
+        src: url(/jakarta.woff2);
+        font-weight: 200 800;
+        font-display: swap;
       }
-    }
-    $("at").value = new Date(
-      Date.now() - new Date().getTimezoneOffset() * 60000,
-    )
-      .toISOString()
-      .slice(0, 16);
-    $("ask").onclick = async () => {
-      const d = await (
-        await fetch("/diagnose?at=" + new Date($("at").value).toISOString())
-      ).json();
-      $("answer").textContent = d.summary;
-      $("evidence").textContent = JSON.stringify(d, null, 2);
-    };
-    refresh();
-    setInterval(refresh, 3000);
-  </script>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #f4f7f4;
+        color: #142d24;
+        font:
+          550 14px/1.55 Jakarta,
+          system-ui;
+        font-variant-numeric: tabular-nums;
+      }
+      header {
+        background: white;
+        border-bottom: 1px solid #dde6df;
+      }
+      main,
+      header div {
+        width: min(1240px, 93%);
+        margin: auto;
+      }
+      header div,
+      .row,
+      .brand,
+      .form,
+      .label {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+      .row,
+      header div {
+        justify-content: space-between;
+      }
+      header div {
+        padding: 16px 0;
+      }
+      .brand {
+        gap: 8px;
+        font-size: 26px;
+        letter-spacing: -1.4px;
+        color: #07603f;
+        font-weight: 800;
+      }
+      .brand span {
+        font-size: 13px;
+        letter-spacing: 0.3px;
+        margin-left: 9px;
+        border-left: 1px solid #c3cdc6;
+        padding: 3px 16px;
+        font-weight: 700;
+        color: #577065;
+      }
+      h1,
+      h2,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: 30px;
+        letter-spacing: -1px;
+      }
+      h2 {
+        font-size: 18px;
+        letter-spacing: -0.5px;
+      }
+      p,
+      small,
+      .label,
+      th {
+        color: #63766e;
+        font-size: 13px;
+      }
+      main {
+        padding: 28px 0;
+      }
+      section,
+      .tile {
+        background: white;
+        border: 1px solid #dce6e0;
+        border-radius: 16px;
+        padding: 22px;
+        box-shadow: 0 2px 4px #063e2003;
+        min-width: 0;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: 1.16fr 1fr;
+        gap: 18px;
+        margin: 18px 0;
+      }
+      .tiles {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        margin-top: 20px;
+        gap: 18px;
+      }
+      .tile b {
+        display: block;
+        font-size: 30px;
+        font-weight: 800;
+        letter-spacing: -1px;
+        margin-top: 3px;
+      }
+      .tile:first-child {
+        background: #074832;
+        color: #ffdf71;
+      }
+      .tile:first-child .label {
+        color: white;
+      }
+      .scroll {
+        overflow: auto;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 13px;
+        text-align: right;
+        white-space: nowrap;
+        margin-top: 12px;
+      }
+      th,
+      td {
+        padding: 10px 8px;
+        border-bottom: 1px solid #edf1ed;
+      }
+      th {
+        font-size: 12px;
+        font-weight: 600;
+      }
+      td:first-child,
+      th:first-child {
+        text-align: left;
+      }
+      tr:last-child td {
+        border: 0;
+      }
+      button,
+      input,
+      select {
+        font: inherit;
+        border-radius: 9px;
+        border: 1px solid #d6e2db;
+        background: white;
+        padding: 10px 12px;
+        color: inherit;
+        max-width: 100%;
+      }
+      button {
+        background: #07603f;
+        border-color: #07603f;
+        color: white;
+        cursor: pointer;
+      }
+      button:hover {
+        background: #0b4d37;
+      }
+      button:disabled {
+        opacity: 0.65;
+      }
+      .form {
+        margin: 15px 0;
+      }
+      details {
+        margin-top: 12px;
+        font-size: 13px;
+        cursor: pointer;
+      }
+      pre {
+        background: #0b3026;
+        color: #f4fdf7;
+        padding: 15px;
+        border-radius: 9px;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        max-height: 290px;
+        overflow: auto;
+      }
+      .good,
+      .warning,
+      #answer {
+        background: #e7f7ed;
+        color: #126340;
+        padding: 4px 10px;
+        border-radius: 100px;
+        font-size: 12px;
+        font-weight: 700;
+      }
+      .warning {
+        background: #fff0de;
+        color: #984915;
+      }
+      #answer {
+        border-radius: 10px;
+        font-size: 14px;
+        line-height: 1.7;
+        padding: 16px;
+        font-weight: 600;
+      }
+      #stamp {
+        font-size: 13px;
+        color: #557066;
+      }
+      #trend {
+        width: 100%;
+        height: 128px;
+        margin: 8px 0;
+        display: block;
+      }
+      #trend path {
+        vector-effect: non-scaling-stroke;
+      }
+      #range,
+      #peak {
+        font-size: 12px;
+        color: #60736a;
+      }
+      #units {
+        color: #07603f;
+      }
+      #suggest {
+        max-height: 248px;
+      }
+      #sales td:last-child {
+        font-weight: 800;
+      }
+      @media (max-width: 960px) {
+        .grid {
+          grid-template-columns: 1fr;
+        }
+        .tiles {
+          grid-template-columns: 1fr 1fr;
+          gap: 10px;
+        }
+        section,
+        .tile {
+          padding: 16px;
+        }
+        h1 {
+          font-size: 25px;
+        }
+        .tile b {
+          font-size: 24px;
+        }
+        .brand span {
+          padding: 0 10px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div>
+        <b class="brand"
+          ><img src="/bolt.svg" width="32" alt="" />blinkut<span
+            >Operations</span
+          ></b
+        ><span id="stamp">Connecting…</span>
+      </div>
+    </header>
+    <main>
+      <div class="row">
+        <h1>Festival checkout</h1>
+        <span id="health">Waiting for services</span>
+      </div>
+      <div class="tiles">
+        <div class="tile">
+          <span class="label">Gateway requests / s</span><b id="rate">—</b>
+        </div>
+        <div class="tile">
+          <span class="label">Gateway 5xx</span><b id="errors">—</b>
+        </div>
+        <div class="tile">
+          <span class="label">Unpublished events</span><b id="outbox">—</b>
+        </div>
+        <div class="tile">
+          <span class="label">Dead letters</span><b id="dead">—</b>
+        </div>
+      </div>
+      <div class="grid">
+        <section>
+          <div class="row">
+            <h2>Gateway traffic</h2>
+            <span id="peak"></span>
+          </div>
+          <svg
+            id="trend"
+            viewBox="0 0 500 120"
+            preserveAspectRatio="none"
+            role="img"
+            aria-label="Gateway requests per second over recent samples"
+          >
+            <defs>
+              <linearGradient id="fade" x1="0" x2="0" y1="0" y2="1">
+                <stop offset="0%" stop-color="#13a66a" stop-opacity=".35" />
+                <stop offset="100%" stop-color="#13a66a" stop-opacity="0" />
+              </linearGradient>
+            </defs>
+            <path
+              stroke="#d9e6df"
+              stroke-dasharray="4 5"
+              d="M0 5H500M0 60H500M0 115H500"
+            />
+            <path id="area" fill="url(#fade)" />
+            <path id="line" fill="none" stroke="#098556" stroke-width="2.5" />
+          </svg>
+          <div class="row" id="range">
+            <span id="since"></span><span>Now</span>
+          </div>
+          <div class="scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Service</th>
+                  <th>State</th>
+                  <th>Ops / s</th>
+                  <th>5xx</th>
+                  <th>429</th>
+                  <th>Mean ms</th>
+                </tr>
+              </thead>
+              <tbody id="rows"></tbody>
+            </table>
+          </div>
+          <p>
+            Counts cover the latest scrape interval. A dash means no sample.
+          </p>
+        </section>
+        <div>
+          <section>
+            <div class="row">
+              <h2>Investigate checkout</h2>
+              <span class="good">MCP · diagnose_checkout</span>
+            </div>
+            <p>Compare a local minute with the previous minute.</p>
+            <form class="form" id="query">
+              <input
+                id="at"
+                aria-label="Local incident time"
+                type="datetime-local"
+                required
+              /><button id="ask">Inspect minute</button>
+            </form>
+            <div id="answer" role="status">
+              Choose a minute to inspect checkout errors and correlated logs.
+            </div>
+            <details>
+              <summary>Metrics and correlated logs</summary>
+              <pre id="evidence">Run an inspection to view the evidence.</pre>
+            </details>
+          </section>
+          <section style="margin-top: 18px">
+            <div class="row">
+              <h2>Restock suggestions</h2>
+              <select id="store" aria-label="Restock store"></select>
+            </div>
+            <p>Cover two hours of sales at the last hour’s pace.</p>
+            <div class="scroll" id="suggest">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Product</th>
+                    <th>Available</th>
+                    <th>Sold / 1h</th>
+                    <th>Suggest</th>
+                  </tr>
+                </thead>
+                <tbody id="sales"></tbody>
+              </table>
+            </div>
+            <p id="units" role="status"></p>
+          </section>
+        </div>
+      </div>
+    </main>
+    <script>
+      const $ = (id) => document.getElementById(id);
+      const clock = (at) => new Date(at).toLocaleTimeString();
+      const fmt = (n) =>
+        n == null
+          ? "—"
+          : n.toLocaleString(undefined, { maximumFractionDigits: 1 });
+      async function get(path) {
+        const r = await fetch(path, {
+          signal: AbortSignal.timeout(4500),
+          cache: "no-store",
+        });
+        if (!r.ok) throw Error("Service unavailable");
+        return r.json();
+      }
+      function row(id, values) {
+        const tr = $(id).insertRow();
+        for (const v of values) tr.insertCell().textContent = v;
+        return tr;
+      }
+      async function refresh() {
+        try {
+          const { history, queue } = await get("/snapshot");
+          const latest = history.at(-1);
+          if (!latest) return;
+          const gw = latest.rows.find((r) => r.service === "gateway");
+          $("rate").textContent = fmt(gw.rate);
+          $("errors").textContent = fmt(gw.errors);
+          $("outbox").textContent = fmt(+queue.outstanding);
+          $("dead").textContent = fmt(+queue.dead);
+          $("stamp").textContent =
+            "Updated " + clock(latest.at) + " · every 3 s";
+          const up = latest.rows.filter((r) => r.state === "up").length;
+          $("health").textContent =
+            up + " / " + latest.rows.length + " services up";
+          $("health").className =
+            up === latest.rows.length ? "good" : "warning";
+          $("rows").replaceChildren();
+          for (const r of latest.rows) {
+            const tr = row("rows", [
+              r.service,
+              r.state,
+              fmt(r.rate),
+              fmt(r.errors),
+              fmt(r.rejected),
+              fmt(r.ms),
+            ]);
+            const state = document.createElement("span");
+            state.textContent = r.state;
+            state.className = r.state === "up" ? "good" : "warning";
+            tr.cells[1].replaceChildren(state);
+          }
+          const values = history.map((s) => s.rows[0].rate || 0);
+          const peak = Math.max(...values);
+          $("peak").textContent = "Peak " + fmt(peak) + " req/s";
+          $("since").textContent = clock(history[0].at);
+          const points = values
+            .map(
+              (n, i) =>
+                (i * 500) / Math.max(1, values.length - 1) +
+                "," +
+                (115 - (109 * n) / Math.max(1, peak)),
+            )
+            .join(" L");
+          $("line").setAttribute("d", "M" + points);
+          $("area").setAttribute("d", "M0 115 L" + points + " L500 115 Z");
+        } catch {
+          $("stamp").textContent = "Showing last sample · retrying";
+          $("health").textContent = "Snapshot unavailable";
+          $("health").className = "warning";
+        }
+      }
+      $("at").value = new Date(
+        Date.now() - new Date().getTimezoneOffset() * 60000,
+      )
+        .toISOString()
+        .slice(0, 16);
+      $("query").onsubmit = async (e) => {
+        e.preventDefault();
+        $("ask").disabled = true;
+        try {
+          const data = await get(
+            "/diagnose?at=" +
+              encodeURIComponent(new Date($("at").value).toISOString()),
+          );
+          $("answer").textContent = data.summary;
+          $("evidence").textContent = JSON.stringify(data, null, 2);
+        } catch {
+          $("answer").textContent = "Unable to inspect this minute. Try again.";
+          $("evidence").textContent = "";
+        } finally {
+          $("ask").disabled = false;
+        }
+      };
+      $("store").replaceChildren(
+        ...Array.from(
+          { length: 500 },
+          (_, i) =>
+            new Option("Store " + String(i + 1).padStart(3, "0"), i + 1),
+        ),
+      );
+      let generation = 0;
+      async function sales() {
+        const id = ++generation;
+        try {
+          const { products } = await get(
+            "/restock/festival-" + $("store").value,
+          );
+          if (id !== generation) return;
+          $("sales").replaceChildren();
+          for (const p of products)
+            row("sales", [
+              p.product_id,
+              p.available,
+              p.sold_last_hour,
+              p.suggested_units,
+            ]);
+          $("units").textContent = products.length
+            ? "Suggested total · " +
+              products.reduce((n, p) => n + p.suggested_units, 0) +
+              " units"
+            : "No festival products at this store yet.";
+        } catch {
+          if (id === generation) {
+            $("sales").replaceChildren();
+            $("units").textContent = "Catalog unavailable. Retrying…";
+          }
+        }
+      }
+      $("store").onchange = sales;
+      refresh();
+      sales();
+      setInterval(() => {
+        if (!document.hidden) refresh();
+      }, 3000);
+      setInterval(() => {
+        if (!document.hidden) sales();
+      }, 10000);
+    </script>
+  </body>
 </html>

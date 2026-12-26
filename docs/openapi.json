@@ -11,6 +11,28 @@
     }
   ],
   "paths": {
+    "/api/storefront/session": {
+      "post": {
+        "summary": "Issue a 24-hour guest identity for the mock storefront without changing stock",
+        "responses": {
+          "200": {
+            "description": "Guest bearer token and configured reservation lifetime in seconds",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    { "$ref": "#/components/schemas/UserToken" },
+                    { "type": "object", "properties": { "ttl_seconds": { "type": "integer" } } }
+                  ]
+                }
+              }
+            }
+          },
+          "404": { "description": "Evaluation mode disabled" },
+          "429": { "description": "Service busy" }
+        }
+      }
+    },
     "/api/eval/setup": {
       "post": {
         "summary": "Seed evaluator inventory and bearer users",

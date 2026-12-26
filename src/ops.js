@@ -70,8 +70,23 @@ async function diagnosis(req, res) {
         x.service,
       ),
     );
+  // Prioritize evidence for the checkout HTTP failures. Routine inventory
+  // sellouts during a flash sale may otherwise dominate the sample.
+  const checkoutErrors = logs.filter(
+    (l) => l.service === "checkout" && l.event === "http" && l.status >= 400,
+  );
+  const traces = new Set(
+    checkoutErrors.map((l) => l.correlation_id).filter(Boolean),
+  );
+  const relevant = checkoutErrors.length
+    ? checkoutErrors.concat(
+        logs.filter(
+          (l) => traces.has(l.correlation_id) && l.service !== "checkout",
+        ),
+      )
+    : logs.filter((l) => l.service !== "inventory" || l.status !== 409);
   const reasons = {};
-  for (const l of logs) {
+  for (const l of checkoutErrors.length ? checkoutErrors : relevant) {
     const cause = l.service + " / " + (l.reason || l.message || l.event);
     reasons[cause] = (reasons[cause] || 0) + 1;
   }
@@ -84,9 +99,10 @@ async function diagnosis(req, res) {
   const summary = Object.keys(metrics).length
     ? "Checkout recorded " +
       errors(metrics) +
-      " HTTP errors versus " +
-      errors(previousMinute) +
-      " in the preceding minute. " +
+      " HTTP errors. " +
+      (Object.keys(previousMinute).length
+        ? "The preceding minute had " + errors(previousMinute) + ". "
+        : "No baseline was recorded for the preceding minute. ") +
       (ranked.length
         ? "Most frequent related signal was " +
           ranked[0][0] +
@@ -101,10 +117,33 @@ async function diagnosis(req, res) {
     metrics,
     previousMinute,
     reasons,
-    examples: logs.slice(0, 8),
+    examples: relevant.slice(0, 8),
   });
 }
 export function ops() {
+  app.get("/restock/:store", async (req, res) => {
+    const store = req.params.store;
+    if (!/^festival-[0-9]{1,3}$/.test(store)) throw error(400, "Invalid store");
+    const response = await fetch(
+      (process.env.CATALOG_URL || "http://catalog:8000") +
+        "/api/stores/" +
+        store +
+        "/restock",
+      { signal: AbortSignal.timeout(3000) },
+    );
+    if (!response.ok) throw error(503, "Catalog unavailable");
+    res.json(await response.json());
+  });
+  app.get("/jakarta.woff2", (_, res) =>
+    res.sendFile(
+      fileURLToPath(new URL("./storefront/jakarta.woff2", import.meta.url)),
+    ),
+  );
+  app.get("/bolt.svg", (_, res) =>
+    res.sendFile(
+      fileURLToPath(new URL("./storefront/bolt.svg", import.meta.url)),
+    ),
+  );
   loop(
     "scrape",
     async () => {

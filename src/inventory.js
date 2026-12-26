@@ -152,7 +152,20 @@ async function drain(store, productId, suffix, queue) {
   queues.delete(suffix);
 }
 
+function guest(exp) {
+  const id = randomUUID(),
+    base = id + "." + exp;
+  return { id, token: base + "." + hmac(env.AUTH_SECRET, base) };
+}
+
 export function inventory() {
+  app.post("/api/storefront/session", (req, res) => {
+    if (env.EVAL_ENABLED !== "true") throw error(404, "Disabled");
+    res.set("Cache-Control", "no-store").json({
+      ...guest(Math.floor(Date.now() / 1000) + 86400),
+      ttl_seconds: ttl,
+    });
+  });
   app.post("/api/eval/setup", async (req, res) => {
     if (env.EVAL_ENABLED !== "true") throw error(404, "Disabled");
     const [s, p] = pair(req),
@@ -191,11 +204,7 @@ export function inventory() {
     await redis.del("queue:" + product(s, p)).catch(() => {});
     const exp = Math.floor(Date.now() / 1000) + 86400;
     res.json({
-      users: Array.from({ length: users }, () => {
-        const id = randomUUID(),
-          base = id + "." + exp;
-        return { id, token: base + "." + hmac(env.AUTH_SECRET, base) };
-      }),
+      users: Array.from({ length: users }, () => guest(exp)),
     });
   });
   app.post("/api/cart/reserve", reserve);

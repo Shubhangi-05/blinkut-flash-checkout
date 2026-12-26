@@ -6,6 +6,8 @@ A Node.js checkout for a flash sale across 500 stores. A customer can reserve st
 
 ## Run locally
 
+The [competition walkthrough](docs/walkthrough.md) includes a demo, evidence and likely interview questions. The [load report](docs/capacity.md) separates the Google Cloud measurement from GitHub Actions and local runs.
+
 Use Node.js 22 or newer and Docker Desktop with Linux containers and Compose v2. Run the initialization command once in a fresh clone. Set PAYMENT_SECRET in your local environment before initialization when using the competition's evaluator. Keep the generated .env private.
 
 ```sh
@@ -13,9 +15,16 @@ node scripts/init-env.mjs
 docker compose build migrate
 docker compose up -d
 docker compose ps
+docker compose exec -T inventory node src/festival.js
 ```
 
 The migration builds the shared Node 22 image. Each service runs its own process and connection pool. A successful migration exits with code 0. Open the [API health check](http://127.0.0.1:8000/health), [OpenAPI JSON](http://127.0.0.1:8000/openapi.json) and [operations dashboard](http://127.0.0.1:8010). The dashboard polls every three seconds. For the festival dataset run `docker compose exec -T inventory node src/festival.js`. The command inserts five units per store and product and skips existing pairs. Query `/api/stores/festival-1/products` as the projection catches up.
+
+### Storefront and deployment
+
+Open [the storefront](http://127.0.0.1:8000/) after seeding. Select a store, search products, choose a quantity and reserve. The ₹1 price represents 100 mock minor units. No real payment is made. The optional nearest-store action uses the selected store as the origin on the synthetic festival grid. A reservation covers one product and quantity. Each browser tab keeps its guest token, saved products and order history in session storage. The guest endpoint is available only with evaluation mode enabled. It issues a demo buyer token without touching inventory. Never use this deployment for real commerce.
+
+For the existing Debian VM running the project with the original single-site Caddy configuration, run `git pull --ff-only` and `bash scripts/publish-storefront.sh YOUR_HOSTNAME` in the project directory. The update briefly restarts gateway, inventory and ops and preserves database volumes. It checks the storefront and seeds only absent festival inventory. It validates and backs up Caddy before adding the homepage and /shop/* paths to the public matcher. Custom proxies should forward only /, /shop/*, /api/*, /health and /openapi.json to the gateway. Keep port 8010 private. Verify the public URL from another network.
 
 ### Make a purchase in PowerShell
 

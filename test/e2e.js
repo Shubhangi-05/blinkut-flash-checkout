@@ -43,10 +43,7 @@ const products = () => api("/api/stores/" + store_id + "/products");
 function hook(order_id, status, age = 0) {
   const data = { order_id, status },
     t = Math.floor(Date.now() / 1000) - age;
-  const sig = createHmac(
-    "sha256",
-    process.env.PAYMENT_SECRET,
-  )
+  const sig = createHmac("sha256", process.env.PAYMENT_SECRET)
     .update(t + "." + JSON.stringify(data))
     .digest("hex");
   return api("/api/payments/webhook", data, null, {
@@ -60,6 +57,52 @@ async function eventually(fn) {
   }
   assert.fail("Timed out waiting for " + fn);
 }
+test("storefront serves only public assets and guest sessions preserve inventory", async () => {
+  const root = await fetch(base + "/");
+  assert.equal(root.status, 200);
+  assert.match(
+    root.headers.get("content-security-policy"),
+    /default-src 'self'/,
+  );
+  assert.match(await root.text(), /shop\/shop.js/);
+  for (const path of [
+    "/shop/shop.css",
+    "/shop/shop.js",
+    "/shop/checkout.js",
+    "/shop/products.webp",
+    "/shop/festival.webp",
+  ]) {
+    const r = await fetch(base + path, { method: "HEAD" });
+    assert.equal(r.status, 200, path);
+  }
+  for (const path of [
+    "/.env",
+    "/shop/.env",
+    "/server.js",
+    "/snapshot",
+    "/diagnose",
+  ]) {
+    assert.equal((await fetch(base + path)).status, 404, path);
+  }
+  await seed(1);
+  async function visitor() {
+    const r = await api("/api/storefront/session", {});
+    assert.equal(r.code, 200);
+    assert.ok(r.data.ttl_seconds > 0);
+    return r.data.token;
+  }
+  const a = await visitor();
+  const item = await reserve(a, "guest");
+  assert.equal(item.code, 200);
+  const b = await visitor();
+  assert.notEqual(a, b);
+  assert.equal((await reserve(b)).code, 409);
+  assert.equal((await buy(b, item.data.reservation_id)).code, 404);
+  assert.equal(
+    (await reserve(a, "guest")).data.reservation_id,
+    item.data.reservation_id,
+  );
+});
 test("hot SKU oversubscription and ownership", async () => {
   const tokens = await seed(10, 80);
   const results = await Promise.all(tokens.map((t) => reserve(t)));

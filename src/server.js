@@ -1,4 +1,5 @@
 import http from "node:http";
+import express from "express";
 import { fileURLToPath } from "node:url";
 import { app, start, role, env, redis, error } from "./common.js";
 import { catalog, projector } from "./catalog.js";
@@ -42,10 +43,27 @@ function gateway() {
   edge();
   app.get("/api/stores/:storeId/restock", forward(env.CATALOG_URL));
   app.post("/api/eval/setup", forward(env.INVENTORY_URL));
+  app.post("/api/storefront/session", forward(env.INVENTORY_URL));
   app.post("/api/cart/reserve-nearest", forward(env.INVENTORY_URL));
   app.post("/api/checkout", forward(env.CHECKOUT_URL));
   app.post("/api/payments/webhook", forward(env.CHECKOUT_URL));
   app.get("/api/orders/:id", forward(env.CHECKOUT_URL));
+  // Only the public web directory is served. Never expose source or config.
+  const web = fileURLToPath(new URL("./storefront/", import.meta.url));
+  const protect = (res) => {
+    res.set({
+      "Content-Security-Policy":
+        "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer",
+      "Cache-Control": "no-cache",
+    });
+  };
+  app.get("/", (_, res) => {
+    protect(res);
+    res.sendFile("index.html", { root: web });
+  });
+  app.use("/shop", express.static(web, { index: false, setHeaders: protect }));
 }
 if (role !== "gateway") redis.connect().catch((e) => console.error(e.message));
 const services = {
