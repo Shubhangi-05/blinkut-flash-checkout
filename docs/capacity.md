@@ -1,5 +1,20 @@
 # Fixed-rate spike testing
 
+## Gateway optimization · c422386 · GitHub Actions
+
+The [integration workflow](https://github.com/Shubhangi-05/blinkut-flash-checkout/actions/runs/51942953795) passed. On the [first capacity attempt](https://github.com/Shubhangi-05/blinkut-flash-checkout/actions/runs/51942953566/attempts/1), **all four profiles exceeded 3,000 HTTP requests/s with zero overselling. The checkout journey failed the scheduled p95 limit.** Each profile ran on a separate GitHub-hosted Ubuntu runner with a local Compose stack and k6. These figures apply only to those runners.
+
+| Profile | In 15 s | Requests/s | HTTP p95 ms | Scheduled p95 ms | Unexpected errors | Oversold | Overall |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| hot | 46,484 | 3,098.93 | 9.34 | 10.29 | 0% | 0 | Pass |
+| mixed | 46,494 | 3,099.60 | 9.52 | 10.19 | 0% | 0 | Pass |
+| writes | 46,470 | 3,098.00 | 45.82 | 55.58 | 0% | 0 | Pass |
+| journey | 46,320 | 3,088.00 | 316.95 | 773.13 | 0% | 0 | Fail |
+
+Each run scheduled 46,500 requests at 3,100/s and completed all calls including drain. No calls were shed or dropped. All four PostgreSQL audits passed. Hot accepted exactly 500 holds and returned 46,000 sold-out responses. The journey mixes nine catalog reads with a reservation and a checkout. Of 4,227 orders, 4,023 confirmed and 204 were declined, with none pending or expired. The scheduled p95 includes time spent behind the planned send time. Its threshold remains 500 ms.
+
+The [unchanged journey repeat](https://github.com/Shubhangi-05/blinkut-flash-checkout/actions/runs/51942953566/attempts/2) completed 45,159 responses in the window (3,010.60 requests/s). HTTP p95 was 537.52 ms and scheduled p95 was 1,084.42 ms. Both exceeded 500 ms. All 46,500 calls completed including drain, with zero unexpected errors, drops, shedding or overselling. There were 4,019 confirmations, 208 declines with releases and no expired or pending orders. Both attempts reached the throughput target for 15 seconds. Neither passed every latency check.
+
 ## Competition VM · Google Cloud
 
 ### Full suite on 26 December 2026, before gateway optimization

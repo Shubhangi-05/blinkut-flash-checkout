@@ -63,6 +63,8 @@ The default ops URL is loopback on port 8010. Use the local stack at [the dashbo
 
 ## Evidence to have ready
 
+For the optimized gateway, show the [GitHub Actions measurements](capacity.md) separately from the earlier Google Cloud VM test. The journey achieved 3,088 and 3,010.6 HTTP requests/s on two CI runs. Neither passed the full latency checks. Each run created 4,227 orders and had zero overselling. Use the measured VM results when discussing deployment capacity.
+
 - [OpenAPI](openapi.json), [event schema](events.schema.json) and [recovery commands](operations.md).
 - `docker compose exec -T checkout npm test` for concurrency, guest isolation, duplicate callbacks, expiry, refunds, notifications and nearest-store fallback.
 - `node test/chaos.js` on an isolated demo stack. It temporarily stops the projector. Avoid interrupting judging traffic.
