@@ -2,6 +2,30 @@
 
 ## Competition VM · Google Cloud
 
+**26 December 2026 · All four PostgreSQL audits passed with zero oversold units. All four workloads missed the 3,000 requests/s goal and the scheduled p95 limit of 500 ms.** [Download the k6 summaries and stock audits](evidence/vm-2026-12-26.json).
+
+The operator ran `sudo node load/run.mjs PROFILE` for each profile below on a Debian 13 VM with four vCPUs. Docker Compose hosted both k6 and the application. Requests went to the internal gateway, bypassing public HTTPS. Each run scheduled 3,100 requests/s for 15 seconds against a separate test store. The supplied terminal output did not include a commit ID or CPU samples.
+
+| Profile | In 15 s | Late | Requests/s in 15 s | HTTP p95 ms | Scheduled p95 ms | Unexpected errors | Oversold |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| hot | 32,904 | 13,596 | 2,193.60 | 157.34 | 5,416.91 | 0% | 0 |
+| mixed | 37,777 | 8,723 | 2,518.47 | 176.74 | 3,244.49 | 0% | 0 |
+| writes | 26,762 | 19,738 | 1,784.13 | 180.91 | 10,230.11 | 0% | 0 |
+| journey | 21,255 | 25,245 | 1,417.00 | 298.83 | 16,036.20 | 0% | 0 |
+
+All 186,000 calls eventually completed. Of these, 118,698 finished inside the four measurement windows and 67,302 finished late. No calls were dropped or shed. HTTP p95 measures the request after dispatch. Scheduled p95 runs from the assigned time slot to completion. Virtual users can fall behind as they wait for earlier responses. The timing gap alone cannot identify the bottleneck.
+
+- **Hot product.** Exactly 500 holds succeeded against 500 units. The other 46,000 attempts returned expected sold-out conflicts. Across 501 stock versions, the peak commitment was 500.
+- **Mixed traffic.** 41,850 catalog reads and 4,650 successful holds left 45,350 units available at audit time.
+- **Writes.** All 46,500 holds were unique and 3,500 units remained available at audit time.
+- **Checkout journey.** A cycle contains nine reads, one reservation and one checkout. Throughput counts HTTP requests. The 4,227 orders settled as 4,018 confirmations and 209 simulated declines (4.94%). All 209 declined holds were released. No orders expired or remained pending. No holds remained, and 45,982 available units plus 4,018 sold units matched the 50,000 seeded.
+
+### Diagnose one workload
+
+Run `bash scripts/profile-vm.sh journey` in a quiet window. The probe retains the original rate, timing checks and exit status. It writes private samples under `~/blinkut-results` and prints a compact summary even if the benchmark fails. Compare host idle time and I/O wait with per-container CPU and sampled PostgreSQL waits. One busy CPU counts as 100% in Docker. Short waits may fall between samples. Sampling itself adds overhead. A separate load generator would help isolate contention with k6.
+
+### Earlier hot run before the storefront release
+
 The operator supplied this k6 and PostgreSQL audit output from the 4 vCPU Debian 13 VM before the storefront release. The load generator ran on the same host as Docker Compose and used the internal gateway. The run did not traverse the public HTTPS endpoint. Reproduce with `sudo node load/run.mjs hot` on a configured checkout. Each invocation seeds a new store.
 
 | Measurement | Observed |
